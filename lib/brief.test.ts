@@ -23,9 +23,28 @@ test("Gemini reply is parsed and invented event ids are dropped", async () => {
   assert.equal(b.priorities.length, 1);
 });
 
-test("Gemini error falls back to rules", async () => {
-  const fake = (async () => new Response("quota", { status: 429 })) as typeof fetch;
-  const b = await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake });
+test("Gemini error falls back to rules after retries", async () => {
+  let calls = 0;
+  const fake = (async () => { calls++; return new Response("quota", { status: 429 }); }) as typeof fetch;
+  const b = await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake, retryDelayMs: 1 });
   assert.equal(b.source, "rules");
   assert.match(b.note ?? "", /429/);
+  assert.equal(calls, 4); // 2 models x 2 attempts
+});
+
+test("overloaded primary model falls over to the lighter model", async () => {
+  const id = report.events[0].id;
+  const ok = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ headline: "h", assessment: "a", priorities: [{ eventId: id, action: "x" }] }) }] } }] });
+  const fake = (async (url: RequestInfo | URL) =>
+    String(url).includes("lite") ? new Response(ok) : new Response(JSON.stringify({ error: { message: "This model is currently experiencing high demand. Try later" } }), { status: 503 })) as typeof fetch;
+  const b = await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake, retryDelayMs: 1 });
+  assert.equal(b.source, "gemini");
+  assert.match(b.model ?? "", /lite/);
+});
+
+test("bad request is not retried", async () => {
+  let calls = 0;
+  const fake = (async () => { calls++; return new Response("{}", { status: 400 }); }) as typeof fetch;
+  await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake, retryDelayMs: 1 });
+  assert.equal(calls, 2); // one try per model, no retries
 });

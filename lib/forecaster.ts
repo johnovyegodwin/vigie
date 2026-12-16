@@ -121,6 +121,7 @@ export function forecastEvent(ev: FireEvent, wx: HourlyWeather): Forecast {
     return { g, km, toward, wind: wx.windKmh[h] };
   });
 
+  let prevHead = 0;
   const zones: Zone[] = FORECAST.horizons.filter((H) => H <= n).map((H) => {
     let e = 0, nn = 0, windSum = 0;
     for (let h = 0; h < H; h++) {
@@ -128,7 +129,9 @@ export function forecastEvent(ev: FireEvent, wx: HourlyWeather): Forecast {
       nn += hourly[h].km * Math.cos(rad(hourly[h].toward));
       windSum += hourly[h].wind;
     }
-    const headKm = Math.max(0.05, Math.hypot(e, nn));
+    // A worst-case envelope never shrinks, even if the wind turns back on itself.
+    const headKm = Math.max(0.05, Math.hypot(e, nn), prevHead);
+    prevHead = headKm;
     const dir = (deg(Math.atan2(e, nn)) + 360) % 360;
     const lb = lengthToBreadth(windSum / H);
     return { hours: H, headKm: Math.round(headKm * 100) / 100, polygon: ellipse(ev.lat, ev.lon, headKm, lb, dir, ev.radiusKm) };

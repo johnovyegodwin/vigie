@@ -9,6 +9,7 @@ export type Briefing = {
   assessment: string;
   priorities: { eventId: string; action: string }[];
   source: "gemini" | "rules";
+  model?: string;
   note?: string;
 };
 
@@ -47,12 +48,13 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string): Briefing 
 export async function geminiBriefing(
   r: SentinelReport,
   regionLabel: string,
-  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[] } = {},
+  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; retryDelayMs?: number } = {},
 ): Promise<Briefing> {
   const apiKey = opts.apiKey ?? process.env.GEMINI_API_KEY;
   const fallback = rulesBriefing(r, regionLabel);
   if (!apiKey) return { ...fallback, note: "GEMINI_API_KEY not set: rule-based briefing" };
-  const model = opts.model ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash";
+  // Primary model first, then a lighter one: Gemini sometimes returns 503 under heavy demand.
+  const models = [opts.model ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash", process.env.GEMINI_FALLBACK_MODEL ?? "gemini-3.5-flash-lite"];
   const doFetch = opts.fetcher ?? fetch;
 
   const events = r.events.slice(0, 12).map(fmtEvent);
@@ -79,7 +81,8 @@ Reply with JSON only, in this exact shape:
 {"headline": "max 14 words", "assessment": "2-3 sentences", "priorities": [{"eventId": "id from the data", "action": "one short concrete next step"}]}
 Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a settlement in its path within a few hours outranks a nearby fire that is spreading away. If nothing threatens people, say so.`;
 
-  try {
+  const ids = new Set(r.events.map((e) => e.id));
+  const call = async (model: string): Promise<Briefing> => {
     const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -87,20 +90,38 @@ Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a sett
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: "application/json" },
       }),
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    if (!res.ok) {
+      let msg = "";
+      try { msg = (await res.json())?.error?.message ?? ""; } catch { /* not JSON */ }
+      throw Object.assign(new Error(`${model} HTTP ${res.status}${msg ? `: ${msg.split(".")[0]}` : ""}`), { status: res.status });
+    }
     const json = await res.json();
     const text: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
     const parsed = JSON.parse(text.replace(/^```(json)?|```$/g, "").trim());
-    const ids = new Set(r.events.map((e) => e.id));
+    if (typeof parsed.headline !== "string" || typeof parsed.assessment !== "string") throw new Error(`${model} reply missing fields`);
     const priorities = Array.isArray(parsed.priorities)
       ? parsed.priorities.filter((p: { eventId?: string; action?: string }) => p && ids.has(p.eventId ?? "") && typeof p.action === "string").slice(0, 3)
       : [];
-    if (typeof parsed.headline !== "string" || typeof parsed.assessment !== "string") throw new Error("Gemini reply missing fields");
-    return { headline: parsed.headline, assessment: parsed.assessment, priorities, source: "gemini" };
-  } catch (e) {
-    // Never let the LLM take the system down: fall back to the rule-based briefing.
-    return { ...fallback, note: `Gemini unavailable (${(e as Error).message}); rule-based briefing used` };
+    return { headline: parsed.headline, assessment: parsed.assessment, priorities, source: "gemini", model };
+  };
+
+  const errors: string[] = [];
+  for (const [i, model] of models.entries()) {
+    // Try each model twice; only overload/rate-limit errors are worth retrying.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await call(model);
+      } catch (e) {
+        errors.push((e as Error).message);
+        const status = (e as { status?: number }).status;
+        if (status !== 503 && status !== 429) break;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 1500));
+      }
+    }
+    if (i === models.length - 1) break;
   }
+  // Never let the LLM take the system down: fall back to the rule-based briefing.
+  return { ...fallback, note: `Gemini unavailable (${errors[errors.length - 1]}); rule-based briefing used` };
 }

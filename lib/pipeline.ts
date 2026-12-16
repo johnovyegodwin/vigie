@@ -57,7 +57,9 @@ export async function runVigie(region: string, firmsKey: string): Promise<RunRes
   const briefing = await geminiBriefing(report, REGION_LABELS[region] ?? region, { forecasts });
   report.log.push({
     agent: "Sentinel", step: "Brief",
-    detail: briefing.source === "gemini" ? "Gemini wrote the situation briefing from the scored events and forecasts" : briefing.note ?? "rule-based briefing",
+    detail: briefing.source === "gemini"
+      ? `Gemini (${briefing.model}) wrote the situation briefing from the scored events and forecasts`
+      : `${briefing.note ?? "rule-based briefing"}`.slice(0, 160),
   });
 
   return { ...report, events: report.events.slice(0, 400), region, forecasts, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now() };

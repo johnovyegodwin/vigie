@@ -55,3 +55,9 @@ test("Open-Meteo multi-location reply is parsed", async () => {
   assert.equal(r[1].windFromDeg[0], 45);
   await assert.rejects(getWeather([{ lat: 9, lon: 7 }, { lat: 9, lon: 8 }], 1, async () => loc));
 });
+
+test("zones never shrink when the wind reverses", () => {
+  const w: HourlyWeather = { time: Array(6).fill(""), windKmh: Array(6).fill(25), windFromDeg: [270, 270, 270, 90, 90, 90], rh: Array(6).fill(12), tempC: Array(6).fill(34) };
+  const f = forecastEvent(ev(9, 7), w);
+  assert.ok(f.zones[2].headKm >= f.zones[1].headKm && f.zones[1].headKm >= f.zones[0].headKm);
+});
