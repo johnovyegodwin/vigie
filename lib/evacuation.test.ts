@@ -22,7 +22,7 @@ test("destinations are never toward the fire nor straight down its path", () => 
   for (const d of dests) {
     const dLon = d.lon - kubwa.lon, dLat = d.lat - kubwa.lat;
     assert.ok(!(dLon < 0 && Math.abs(dLat) < Math.abs(dLon)), `${d.name} is toward the fire`);
-    assert.ok(!(dLon > 0 && Math.abs(dLat) < Math.abs(dLon) * 0.7), `${d.name} is straight down the fire's path`);
+    assert.ok(!(dLon > 0 && Math.abs(dLat) < Math.abs(dLon) * 0.36), `${d.name} is straight down the fire's path`);
   }
 });
 

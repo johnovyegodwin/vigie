@@ -89,7 +89,7 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
       report.log.push({
         agent: "Evacuation", step: "Plan",
         detail: `${r0.town} → ${r0.destination}: ${r0.distanceKm} km, ~${r0.durationMin} min` +
-          (r0.leaveWithinHours !== null ? `; leave within ${Math.max(0, r0.leaveWithinHours)} h to keep a 1 h safety margin` : ""),
+          (r0.leaveWithinHours !== null ? `; leave within ${Math.max(0, r0.leaveWithinHours)} h (safety margins included)` : ""),
       });
     }
     if (townsWithoutRoute.length) {

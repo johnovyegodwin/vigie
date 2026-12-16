@@ -68,7 +68,9 @@ export function chooseDestinations(
       const dir = bearing(town.lat, town.lon, p.lat, p.lon);
       return { p, d, vsPath: diff(dir, fire.spreadTowardDeg), vsFire: diff(dir, toFire) };
     })
-    .filter((x) => x.d >= EVAC.minDestKm && x.d <= EVAC.maxDestKm && x.vsFire >= 60 && x.vsPath >= 35)
+    // Hard limits only: not toward the fire, not straight down its path. Every route is then
+    // checked against the fire's timing, so the ranking below just prefers crosswind escapes.
+    .filter((x) => x.d >= EVAC.minDestKm && x.d <= EVAC.maxDestKm && x.vsFire >= 45 && x.vsPath >= 20)
     .sort((a, b) => Math.abs(a.vsPath - 90) / 30 + a.d / 25 - (Math.abs(b.vsPath - 90) / 30 + b.d / 25))
     .slice(0, EVAC.destinationsPerTown)
     .map((x) => x.p);
