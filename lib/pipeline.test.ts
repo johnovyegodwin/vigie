@@ -13,6 +13,11 @@ function mockFetch(weatherOk: boolean) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("firms")) return new Response(CSV);
+    if (url.includes("project-osrm")) {
+      const m = url.match(/driving\/([\d.]+),([\d.]+);([\d.]+),([\d.]+)/)!;
+      const coords = [[+m[1], +m[2]], [+m[3], +m[4]]];
+      return new Response(JSON.stringify({ code: "Ok", routes: [{ distance: 15000, duration: 1200, geometry: { coordinates: coords } }] }));
+    }
     if (url.includes("archive-api")) return new Response(JSON.stringify({ hourly: { time: Array(48).fill(""), wind_speed_10m: Array(48).fill(30), wind_direction_10m: Array(48).fill(270), relative_humidity_2m: Array(48).fill(10), temperature_2m: Array(48).fill(35) } }));
     if (url.includes("open-meteo")) return weatherOk ? new Response(JSON.stringify(wxLoc)) : new Response("down", { status: 503 });
     throw new Error("unexpected " + url);
@@ -28,6 +33,9 @@ test("full chain: Sentinel finds the fire, Forecaster puts Kubwa in its path", a
   assert.ok(r.forecasts[0].atRisk.some((a) => a.name === "Kubwa"));
   assert.ok(r.log.some((l) => l.agent === "Forecaster" && l.step === "Exposure" && l.detail.includes("Kubwa")));
   assert.equal(r.briefing.source, "rules");
+  assert.ok(r.evacuation.routes.some((x) => x.town === "Kubwa"), JSON.stringify(r.evacuation));
+  assert.ok(r.log.some((l) => l.agent === "Evacuation" && l.step === "Plan"));
+  assert.match(r.briefing.priorities[0].action, /Evacuate Kubwa/);
 });
 
 test("weather outage does not break the run", async () => {

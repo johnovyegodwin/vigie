@@ -3,6 +3,7 @@
 // briefing is used instead, so the system never stops working.
 import type { FireEvent, SentinelReport } from "./sentinel.ts";
 import type { Forecast } from "./forecaster.ts";
+import type { EvacPlan } from "./evacuation.ts";
 
 export type Briefing = {
   headline: string;
@@ -28,7 +29,7 @@ const fmtEvent = (e: FireEvent) => ({
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts: Forecast[] = []): Briefing {
+export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts: Forecast[] = [], evac?: EvacPlan): Briefing {
   const where = (e: FireEvent) => `${e.nearest.km} km ${e.nearest.direction} of ${e.nearest.name}`;
   const byId = new Map(r.events.map((e) => [e.id, e]));
   // Fires the Forecaster puts on course for a settlement come first, soonest arrival first.
@@ -48,10 +49,16 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts:
         `${plural(inPath.length, "fire")} on course for ${towns.join(", ")} under ${first.f.danger} fire danger ` +
         `(wind ${first.f.weatherNow.windKmh} km/h from the ${first.f.weatherNow.windFrom}, humidity ${first.f.weatherNow.rh}%). ` +
         `Most urgent: the fire ${where(first.e)}, spreading ${first.f.spreadToward}. ${plural(r.events.length, "fire event")} in total.`,
-      priorities: inPath.slice(0, 3).map((x) => ({
-        eventId: x.e.id,
-        action: `Warn ${x.hit.name} (reach ${when(x.hit)}) and send a team to confirm`,
-      })),
+      priorities: inPath.slice(0, 3).map((x) => {
+        const route = evac?.routes.find((rt) => rt.town === x.hit.name);
+        return {
+          eventId: x.e.id,
+          action: route
+            ? `Evacuate ${x.hit.name} to ${route.destination} (${route.distanceKm} km, ~${route.durationMin} min${route.status === "clear" ? ", clear of the fire" : ", passes the outer zone"})` +
+              (route.leaveWithinHours !== null ? `; leave within ${Math.max(0, route.leaveWithinHours)} h` : "")
+            : `Warn ${x.hit.name} (reach ${when(x.hit)}) and send a team to confirm`,
+        };
+      }),
       source: "rules",
     };
   }
@@ -78,10 +85,10 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts:
 export async function geminiBriefing(
   r: SentinelReport,
   regionLabel: string,
-  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; retryDelayMs?: number; timeoutMs?: number; replayLabel?: string } = {},
+  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; evacuation?: EvacPlan; retryDelayMs?: number; timeoutMs?: number; replayLabel?: string } = {},
 ): Promise<Briefing> {
   const apiKey = opts.apiKey ?? process.env.GEMINI_API_KEY;
-  const fallback = rulesBriefing(r, regionLabel, opts.forecasts);
+  const fallback = rulesBriefing(r, regionLabel, opts.forecasts, opts.evacuation);
   if (!apiKey) return { ...fallback, note: "GEMINI_API_KEY not set: rule-based briefing" };
   // Primary model first, then a lighter one: Gemini sometimes returns 503 under heavy demand.
   const models = [opts.model ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash", process.env.GEMINI_FALLBACK_MODEL ?? "gemini-3.5-flash-lite"];
@@ -104,12 +111,14 @@ Below are fire events detected by NASA satellites in the last 24 hours, already 
 Persistent heat sources (gas flares, industry) have already been removed: ${r.rejectedAsPersistent} detections at ${r.persistentSources.length} sites.
 Counts: ${JSON.stringify(r.counts)}. Total events: ${r.events.length}.
 Top events (JSON): ${JSON.stringify(events)}
+Evacuation routes from the EVACUATION agent (real roads, checked against the danger zones) (JSON): ${JSON.stringify((opts.evacuation?.routes ?? []).map((x) => ({ town: x.town, to: x.destination, km: x.distanceKm, minutes: x.durationMin, status: x.status, leaveWithinHours: x.leaveWithinHours })))}
+Towns with no safe road route: ${JSON.stringify(opts.evacuation?.townsWithoutRoute ?? [])}
 Spread forecasts from the FORECASTER agent (live wind and humidity, worst-case grassland model) (JSON): ${JSON.stringify(forecasts)}
 
 Write a briefing for the duty officer. Use ONLY the data above; do not invent places, numbers, casualties or causes.
 Reply with JSON only, in this exact shape:
 {"headline": "max 14 words", "assessment": "2-3 sentences", "priorities": [{"eventId": "id from the data", "action": "one short concrete next step"}]}
-Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a settlement in its path within a few hours outranks a nearby fire that is spreading away. If nothing threatens people, say so.`;
+Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a settlement in its path within a few hours outranks a nearby fire that is spreading away. When an evacuation route exists for a threatened town, name the destination and the leave-by time in that priority's action. If nothing threatens people, say so.`;
 
   const ids = new Set(r.events.map((e) => e.id));
   const call = async (model: string): Promise<Briefing> => {

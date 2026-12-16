@@ -32,6 +32,7 @@ export type AtRisk = { name: string; region: string; distanceKm: number; etaHour
 
 export type Forecast = {
   eventId: string;
+  origin: { lat: number; lon: number };
   weatherNow: { windKmh: number; windFrom: string; windFromDeg: number; rh: number; tempC: number };
   gfdi: number;
   danger: Danger;
@@ -166,6 +167,7 @@ export function forecastEvent(ev: FireEvent, wx: HourlyWeather): Forecast {
 
   return {
     eventId: ev.id,
+    origin: { lat: ev.lat, lon: ev.lon },
     weatherNow: { windKmh: Math.round(now.wind), windFrom: compass(wx.windFromDeg[0]), windFromDeg: wx.windFromDeg[0], rh: Math.round(wx.rh[0]), tempC: Math.round(wx.tempC[0]) },
     gfdi: peak.g,
     danger: dangerOf(peak.g),

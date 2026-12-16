@@ -5,6 +5,7 @@ import { runSentinel, type SentinelReport } from "./sentinel.ts";
 import { forecastEvent, type Forecast } from "./forecaster.ts";
 import { getWeather, getWeatherAt } from "./weather.ts";
 import { geminiBriefing, type Briefing } from "./brief.ts";
+import { planEvacuation, type EvacPlan } from "./evacuation.ts";
 
 export const REGION_LABELS: Record<string, string> = {
   abuja: "the Federal Capital Territory (Abuja), Nigeria",
@@ -17,6 +18,7 @@ export const MAX_FORECASTS = 12;
 export type RunResult = SentinelReport & {
   region: string;
   forecasts: Forecast[];
+  evacuation: EvacPlan;
   briefing: Briefing;
   sourcesFailed: string[];
   ranAt: number;
@@ -71,8 +73,38 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
     report.log.push({ agent: "Forecaster", step: "Standby", detail: "no fire threatens a settlement; no forecast needed" });
   }
 
+  // Evacuation: real road routes out of every town in a fire's path.
+  let evacuation: EvacPlan = { routes: [], townsWithoutRoute: [], routerErrors: [] };
+  if (forecasts.some((f) => f.atRisk.length)) {
+    evacuation = await planEvacuation(forecasts);
+    const { routes, townsWithoutRoute, routerErrors } = evacuation;
+    if (routes.length) {
+      const clear = routes.filter((r) => r.status === "clear").length;
+      report.log.push({
+        agent: "Evacuation", step: "Route",
+        detail: `checked real road routes (OpenStreetMap) out of ${routes.length + townsWithoutRoute.length} threatened town${routes.length + townsWithoutRoute.length > 1 ? "s" : ""}; ` +
+          `${clear} fully clear of the danger zones, ${routes.length - clear} passing only the outer 6 h zone`,
+      });
+      const r0 = routes[0];
+      report.log.push({
+        agent: "Evacuation", step: "Plan",
+        detail: `${r0.town} → ${r0.destination}: ${r0.distanceKm} km, ~${r0.durationMin} min` +
+          (r0.leaveWithinHours !== null ? `; leave within ${Math.max(0, r0.leaveWithinHours)} h to keep a 1 h safety margin` : ""),
+      });
+    }
+    if (townsWithoutRoute.length) {
+      report.log.push({
+        agent: "Evacuation", step: "Alert",
+        detail: `no safe road route found for ${townsWithoutRoute.join(", ")}${routerErrors.length ? " (routing service partly unavailable)" : ""}: needs a human decision`,
+      });
+    }
+  } else if (forecasts.length) {
+    report.log.push({ agent: "Evacuation", step: "Standby", detail: "no town in a fire's path; no evacuation needed" });
+  }
+
   const briefing = await geminiBriefing(report, REGION_LABELS[region] ?? region, {
     forecasts,
+    evacuation,
     replayLabel: replayDate ? `${new Date(report.windowEnd).toUTCString().slice(0, 22)} UTC` : undefined,
   });
   report.log.push({
@@ -83,7 +115,7 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
   });
 
   return {
-    ...report, events: report.events.slice(0, 400), region, forecasts, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
+    ...report, events: report.events.slice(0, 400), region, forecasts, evacuation, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
     replay: replayDate ? { date: replayDate, at: report.windowEnd } : null,
   };
 }
