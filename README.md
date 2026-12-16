@@ -56,7 +56,8 @@ If the weather service is down, the run continues without forecasts and logs why
 1. **One plan**: one action per threatened town (evacuate / prepare / human decision), most urgent first, with concrete steps and the leave-by time.
 2. **Conflicts it resolves or flags**: several towns sent to the same destination (reception capacity), a town threatened by more than one fire (plan for the earliest), a town with no safe road route (shelter-in-place or convoy is a human call), missing alert languages, and an escape route that runs through another threatened town.
 3. **Human approval**: nothing leaves VIGIE until a named duty officer clicks *Approve*. The approval is logged.
-4. **Dispatch (demo)**: the most urgent town's alert goes by SMS (Africa's Talking or Twilio) to **one registered demo phone only**, prefixed "[VIGIE DEMO … not a real emergency]". Other towns are logged as the cell broadcasts that would follow. The endpoint only accepts VIGIE-format alerts for known towns and is rate-limited (3 SMS per 10 minutes), so it cannot be used as an SMS relay. With no provider configured, approval is recorded as a dry run.
+4. **Dispatch (demo)**: the most urgent town's alert goes by SMS through **eBulkSMS** to **one registered demo phone only**, prefixed "[DEMO … not real]". Other towns are logged as the cell broadcasts that would follow. The endpoint only accepts VIGIE-format alerts for known towns and is rate-limited (3 SMS per 10 minutes), so it cannot be used as an SMS relay. With no provider configured, approval is recorded as a dry run.
+5. **eBulkSMS client** (`lib/sms.ts`, server-side only): credentials only from environment variables, never in responses, logs or browser code; Nigerian numbers normalised (`0803…`, `+234…`, `234…`, `803…` → `234803…`) and deduplicated; unique `msgid` (≤ 30 chars) per recipient; `flash: "0"`, `dndsender: 1`; sender ≤ 11 characters; an SMS counts as sent **only** when eBulkSMS answers `status: "SUCCESS"` (every documented error status is mapped to a clear message); a timeout is reported as *uncertain* and never retried automatically, because the first request may already have delivered. Each dispatch keeps a sanitised record: reference, provider status, total sent and cost. The balance check (`GET /api/sms-balance`) runs server-side only and needs the `x-admin-token` header.
 
 ## Architecture
 - `lib/firms.ts` — NASA FIRMS client. Queries 4 satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS) in parallel; a failed feed is reported but does not fail the request.
@@ -71,7 +72,8 @@ If the weather service is down, the run continues without forecasts and logs why
 Deployed on Vercel. Environment variables:
 - `FIRMS_MAP_KEY` (required)
 - `GEMINI_API_KEY` (optional: Gemini briefing and translated alerts), `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` (optional)
-- SMS for the demo (optional): `DEMO_SMS_TO` (+234… number that receives the demo SMS) and either `AT_USERNAME` + `AT_API_KEY` (+ optional `AT_SENDER_ID`) for Africa's Talking, or `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM` for Twilio
+- SMS for the demo (optional): `EBULKSMS_USERNAME`, `EBULKSMS_API_KEY`, `EBULKSMS_SENDER` (≤ 11 characters, default `VIGIE`) and `DEMO_SMS_TO` (the Nigerian number that receives the demo SMS)
+- `ADMIN_TOKEN` (optional): enables the protected `GET /api/sms-balance` endpoint
 
 Locally: `npm install`, copy `.env.example` to `.env.local` and add your key, then `npm run dev`.
 
@@ -87,7 +89,7 @@ Tests: `npm test`
 ## Credits
 - Fire data: NASA FIRMS (LANCE)
 - Basemap: CARTO Dark Matter, © OpenStreetMap contributors
-- SMS: Africa's Talking or Twilio
+- SMS: eBulkSMS
 - Weather: Open-Meteo
 - Road routing: OSRM (Project OSRM public server), OpenStreetMap road data
 - Briefings: Google Gemini API
