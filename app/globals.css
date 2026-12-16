@@ -61,8 +61,8 @@ ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: #c7ccd6; line-
   .detail { top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; }
 }
 .fine { font-size: 11px; color: #6b7385; line-height: 1.4; }
-.mode button { text-align: center; }
-.mode button.on { border-color: #30d158; color: #30d158; }
+.row.mode button { text-align: center; background: #121722; border-color: #263044; color: #aab2c0; font-weight: 600; }
+.row.mode button.on { border-color: #30d158; color: #30d158; }
 input[type="date"] { background: #121722; color: #e6e9ef; border: 1px solid #263044; border-radius: 8px; padding: 7px 8px;
   font-size: 13px; font-family: inherit; color-scheme: dark; }
 .demo { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
