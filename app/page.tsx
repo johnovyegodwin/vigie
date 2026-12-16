@@ -6,6 +6,7 @@ import type { RunResult } from "@/lib/pipeline";
 import type { Forecast } from "@/lib/forecaster";
 import { DEMO_DAYS } from "@/lib/demo";
 import type { EvacRoute } from "@/lib/evacuation";
+import { LANGS, type Lang } from "@/lib/herald";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 type Region = "abuja" | "nigeria" | "westafrica";
@@ -72,6 +73,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [replay, setReplay] = useState<string>("");
+  const [lang, setLang] = useState<Lang>("en");
   const replayRef = useRef("");
 
   function paint() {
@@ -301,6 +303,37 @@ export default function Home() {
             {report.evacuation.townsWithoutRoute.map((t) => (
               <div key={t} className="note err">No safe road route found for {t}: needs a human decision.</div>
             ))}
+          </section>
+        )}
+
+        {report?.herald && report.herald.alerts.length > 0 && (
+          <section>
+            <div className="label">Herald · public alerts {report.herald.source === "gemini" ? "· Gemini" : "· templates"}</div>
+            <div className="langs">
+              {(Object.keys(LANGS) as Lang[]).map((l) => (
+                <button key={l} className={lang === l ? "on" : ""} onClick={() => setLang(l)} title={LANGS[l]}>{l.toUpperCase()}</button>
+              ))}
+            </div>
+            {report.herald.alerts.map((a) => {
+              const m = a.messages[lang];
+              return (
+                <div key={a.town} className="sms">
+                  <div className="sms-head">
+                    <b>{a.town}</b>
+                    <span className={a.severity}>{a.severity === "evacuate" ? "EVACUATE" : "PREPARE"}</span>
+                  </div>
+                  {m ? (
+                    <>
+                      <div className="bubble" lang={lang === "pcm" ? "pcm" : lang}>{m.text}</div>
+                      <small>{m.chars} chars · {m.encoding} · {m.segments} SMS{m.segments > 1 ? " parts" : ""}</small>
+                    </>
+                  ) : (
+                    <small className="err">{a.dropped.includes(lang) ? `${LANGS[lang]} draft withheld: it failed the fact check` : `No ${LANGS[lang]} draft this run`}</small>
+                  )}
+                </div>
+              );
+            })}
+            <p className="fine">Drafts held for human approval. Machine translations should be checked by a native speaker before a real broadcast.</p>
           </section>
         )}
 

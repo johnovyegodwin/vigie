@@ -40,6 +40,7 @@ button:hover { border-color: #ff6a2b; }
 .logline .agent { color: #ff6a2b; }
 .logline .agent.forecaster { color: #64d2ff; }
 .logline .agent.evacuation { color: #30d158; }
+.logline .agent.herald { color: #bf5af2; }
 @keyframes in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .event { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; }
@@ -78,3 +79,14 @@ input[type="date"] { background: #121722; color: #e6e9ef; border: 1px solid #263
 .evac { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(48,209,88,0.1); border: 1px solid rgba(48,209,88,0.4);
   font-size: 12px; display: flex; flex-direction: column; gap: 3px; color: #c7ccd6; }
 .evac > b { color: #30d158; }
+.langs { display: flex; gap: 4px; margin-bottom: 6px; }
+.langs button { flex: 1; text-align: center; font-size: 11px; padding: 5px 0; font-weight: 700; }
+.langs button.on { border-color: #bf5af2; color: #bf5af2; }
+.sms { margin-top: 8px; }
+.sms-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.sms-head span { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; padding: 2px 6px; border-radius: 4px; }
+.sms-head .evacuate { background: rgba(255,59,48,0.18); color: #ff6961; }
+.sms-head .prepare { background: rgba(255,159,10,0.18); color: #ffb340; }
+.bubble { margin: 6px 0 4px; padding: 9px 11px; border-radius: 14px 14px 14px 4px; background: #1c2230; border: 1px solid #2a3346;
+  font-size: 13px; line-height: 1.45; color: #e6e9ef; }
+.sms small { font-size: 10px; color: #6b7385; }
