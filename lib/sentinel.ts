@@ -45,7 +45,9 @@ export type SentinelReport = {
 export const CONFIG = {
   recentHours: 24,
   persistentMinDays: 4, // seen on at least this many separate days in the 5-day window
-  cellDeg: 0.01, // ~1.1 km grid for persistence checks
+  // Gas flares are fixed points, so the persistence check uses a tight ~450 m grid (3x3 ≈ 1.3 km).
+  // A wider window wrongly swallowed real bush fires that burn near each other for days in peak season.
+  cellDeg: 0.004,
   linkKm: 1.5, // detections closer than this belong to the same fire
   highThreatKm: 10,
   elevatedThreatKm: 30,

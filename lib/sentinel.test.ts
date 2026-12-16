@@ -46,3 +46,18 @@ test("empty input does not crash", () => {
   const r = runSentinel([]);
   assert.equal(r.events.length, 0);
 });
+
+test("separate bush fires 2 km apart on different days are not mistaken for a flare", () => {
+  // A dry-season pattern: new fires each day, a couple of km from the previous day's.
+  const fires = [0, 24, 48, 72, 96].map((h, i) => fire(9.0 + i * 0.018, 7.0, h));
+  const r = runSentinel(fires);
+  assert.equal(r.persistentSources.length, 0);
+  assert.equal(r.rejectedAsPersistent, 0);
+});
+
+test("a flare with normal satellite position jitter (~300 m) is still caught", () => {
+  const jitter = [0, 0.002, -0.002, 0.001, -0.001];
+  const flare = [0, 24, 48, 72, 96].map((h, i) => fire(5.0 + jitter[i], 6.5 - jitter[i], h));
+  const r = runSentinel(flare);
+  assert.equal(r.persistentSources.length, 1);
+});
