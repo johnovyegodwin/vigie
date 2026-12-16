@@ -2,7 +2,7 @@
 
 VIGIE watches satellite data for wildfires and, when one starts, a team of AI agents runs the first hour of the response: spread forecast, safe evacuation routes, shelters and multilingual alerts — with a human approving the plan.
 
-**Status:** Sentinel, Forecaster, Evacuation and Herald agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
+**Status:** all six agents live (Sentinel, Forecaster, Evacuation, Herald, Commander, plus the Gemini briefing) over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
 
 ## Replay mode
 Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
@@ -19,7 +19,7 @@ Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents
 | **Evacuation** | Finds real road routes out of every town in a fire's path, checks them against the danger zones and says when people must leave | ✅ live |
 | Logistics | Matches people to shelters and hospitals | planned |
 | **Herald** | Writes SMS-sized public alerts for every threatened town in English, Hausa, Yoruba, Igbo and Nigerian Pidgin, and fact-checks every message | ✅ live |
-| Commander | Resolves conflicts and produces one plan for human approval | planned |
+| **Commander** | Merges everything into one action plan, resolves conflicts between the agents, and waits for a named human to approve before anything is sent | ✅ live |
 
 ### How Sentinel works (`lib/sentinel.ts`)
 1. **Ingest** 5 days of detections from 4 NASA satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS).
@@ -52,17 +52,26 @@ If the weather service is down, the run continues without forecasts and logs why
 4. **Fallback**: fixed English and Pidgin templates if Gemini is unavailable.
 5. **Human in the loop**: alerts are drafts held for approval, and machine translations should be checked by a native speaker before a real broadcast.
 
+### How Commander and approval work (`lib/commander.ts`, `lib/dispatch.ts`, `lib/sms.ts`)
+1. **One plan**: one action per threatened town (evacuate / prepare / human decision), most urgent first, with concrete steps and the leave-by time.
+2. **Conflicts it resolves or flags**: several towns sent to the same destination (reception capacity), a town threatened by more than one fire (plan for the earliest), a town with no safe road route (shelter-in-place or convoy is a human call), missing alert languages, and an escape route that runs through another threatened town.
+3. **Human approval**: nothing leaves VIGIE until a named duty officer clicks *Approve*. The approval is logged.
+4. **Dispatch (demo)**: the most urgent town's alert goes by SMS (Africa's Talking or Twilio) to **one registered demo phone only**, prefixed "[VIGIE DEMO … not a real emergency]". Other towns are logged as the cell broadcasts that would follow. The endpoint only accepts VIGIE-format alerts for known towns and is rate-limited (3 SMS per 10 minutes), so it cannot be used as an SMS relay. With no provider configured, approval is recorded as a dry run.
+
 ## Architecture
 - `lib/firms.ts` — NASA FIRMS client. Queries 4 satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS) in parallel; a failed feed is reported but does not fail the request.
 - `app/api/fires` — API route with input validation and a 10-minute cache (FIRMS limit: 5000 transactions / 10 min).
 - `lib/sentinel.ts`, `lib/brief.ts`, `lib/places.ts` — Sentinel agent, Gemini briefing with fallback, watched settlements.
 - `lib/gemini.ts` — shared Gemini client: fast fallback to a lighter model, retries only on overload.
-- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Evacuation → (Gemini briefing ∥ Herald alerts). The briefing ranks fires by who is in their path and names the escape route.
+- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Evacuation → (Gemini briefing ∥ Herald alerts) → Commander plan → human approval. The briefing ranks fires by who is in their path and names the escape route.
 - `app/api/run` — runs the full chain for a region (10-minute cache, `fresh=1` to force a new run). `app/api/sentinel` runs Sentinel alone.
 - `app/page.tsx` — MapLibre map with fire events coloured by threat, ignored flares in grey, the agent's step-by-step log and the briefing.
 
 ## Run
-Deployed on Vercel. Environment variables: `FIRMS_MAP_KEY` (required), `GEMINI_API_KEY` (optional, enables the Gemini briefing), `GEMINI_MODEL` (optional).
+Deployed on Vercel. Environment variables:
+- `FIRMS_MAP_KEY` (required)
+- `GEMINI_API_KEY` (optional: Gemini briefing and translated alerts), `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` (optional)
+- SMS for the demo (optional): `DEMO_SMS_TO` (+234… number that receives the demo SMS) and either `AT_USERNAME` + `AT_API_KEY` (+ optional `AT_SENDER_ID`) for Africa's Talking, or `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` + `TWILIO_FROM` for Twilio
 
 Locally: `npm install`, copy `.env.example` to `.env.local` and add your key, then `npm run dev`.
 
@@ -72,11 +81,13 @@ Tests: `npm test`
 `GET /api/fires?region=abuja|nigeria|westafrica|world&days=1-5&date=YYYY-MM-DD`
 `GET /api/run?region=abuja|nigeria|westafrica[&replay=YYYY-MM-DD][&fresh=1]`
 `GET /api/sentinel?region=abuja|nigeria|westafrica[&fresh=1]`
+`POST /api/dispatch` (approve and send), `GET /api/dispatch` (SMS status)
 `GET /api/health`
 
 ## Credits
 - Fire data: NASA FIRMS (LANCE)
 - Basemap: CARTO Dark Matter, © OpenStreetMap contributors
+- SMS: Africa's Talking or Twilio
 - Weather: Open-Meteo
 - Road routing: OSRM (Project OSRM public server), OpenStreetMap road data
 - Briefings: Google Gemini API
