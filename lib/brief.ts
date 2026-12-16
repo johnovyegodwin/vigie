@@ -4,6 +4,7 @@
 import type { FireEvent, SentinelReport } from "./sentinel.ts";
 import type { Forecast } from "./forecaster.ts";
 import type { EvacPlan } from "./evacuation.ts";
+import { geminiJson, type GeminiOpts } from "./gemini.ts";
 
 export type Briefing = {
   headline: string;
@@ -85,14 +86,10 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts:
 export async function geminiBriefing(
   r: SentinelReport,
   regionLabel: string,
-  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; evacuation?: EvacPlan; retryDelayMs?: number; timeoutMs?: number; replayLabel?: string } = {},
+  opts: GeminiOpts & { forecasts?: Forecast[]; evacuation?: EvacPlan; replayLabel?: string } = {},
 ): Promise<Briefing> {
-  const apiKey = opts.apiKey ?? process.env.GEMINI_API_KEY;
   const fallback = rulesBriefing(r, regionLabel, opts.forecasts, opts.evacuation);
-  if (!apiKey) return { ...fallback, note: "GEMINI_API_KEY not set: rule-based briefing" };
-  // Primary model first, then a lighter one: Gemini sometimes returns 503 under heavy demand.
-  const models = [opts.model ?? process.env.GEMINI_MODEL ?? "gemini-3.8-flash", process.env.GEMINI_FALLBACK_MODEL ?? "gemini-3.5-flash-lite"];
-  const doFetch = opts.fetcher ?? fetch;
+  if (!(opts.apiKey ?? process.env.GEMINI_API_KEY)) return { ...fallback, note: "GEMINI_API_KEY not set: rule-based briefing" };
 
   const events = r.events.slice(0, 12).map(fmtEvent);
   const forecasts = (opts.forecasts ?? []).map((f) => ({
@@ -121,47 +118,18 @@ Reply with JSON only, in this exact shape:
 Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a settlement in its path within a few hours outranks a nearby fire that is spreading away. When an evacuation route exists for a threatened town, name the destination and the leave-by time in that priority's action. If nothing threatens people, say so.`;
 
   const ids = new Set(r.events.map((e) => e.id));
-  const call = async (model: string): Promise<Briefing> => {
-    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 12000),
-    });
-    if (!res.ok) {
-      let msg = "";
-      try { msg = (await res.json())?.error?.message ?? ""; } catch { /* not JSON */ }
-      throw Object.assign(new Error(`${model} HTTP ${res.status}${msg ? `: ${msg.split(".")[0]}` : ""}`), { status: res.status });
-    }
-    const json = await res.json();
-    const text: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
-    const parsed = JSON.parse(text.replace(/^```(json)?|```$/g, "").trim());
-    if (typeof parsed.headline !== "string" || typeof parsed.assessment !== "string") throw new Error(`${model} reply missing fields`);
-    const priorities = Array.isArray(parsed.priorities)
-      ? parsed.priorities.filter((p: { eventId?: string; action?: string }) => p && ids.has(p.eventId ?? "") && typeof p.action === "string").slice(0, 3)
-      : [];
-    return { headline: parsed.headline, assessment: parsed.assessment, priorities, source: "gemini", model };
-  };
-
-  // Speed matters in an emergency: one quick try on the main model, then straight to the
-  // lighter model (with one retry) if the main one is overloaded or slow.
-  const plan: [string, number][] = [[models[0], 1], [models[1], 2]];
-  const errors: string[] = [];
-  for (const [model, attempts] of plan) {
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      try {
-        return await call(model);
-      } catch (e) {
-        errors.push((e as Error).message);
-        const status = (e as { status?: number }).status;
-        if (status !== 503 && status !== 429) break;
-        if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 1000));
-      }
-    }
+  try {
+    const { value } = await geminiJson(prompt, (parsed, model): Briefing => {
+      const p = parsed as { headline?: unknown; assessment?: unknown; priorities?: unknown };
+      if (typeof p.headline !== "string" || typeof p.assessment !== "string") throw new Error(`${model} reply missing fields`);
+      const priorities = Array.isArray(p.priorities)
+        ? (p.priorities as { eventId?: string; action?: string }[]).filter((x) => x && ids.has(x.eventId ?? "") && typeof x.action === "string").slice(0, 3) as { eventId: string; action: string }[]
+        : [];
+      return { headline: p.headline, assessment: p.assessment, priorities, source: "gemini", model };
+    }, opts);
+    return value;
+  } catch (e) {
+    // Never let the LLM take the system down: fall back to the rule-based briefing.
+    return { ...fallback, note: `Gemini unavailable (${(e as Error).message}); rule-based briefing used` };
   }
-  // Never let the LLM take the system down: fall back to the rule-based briefing.
-  return { ...fallback, note: `Gemini unavailable (${errors[errors.length - 1]}); rule-based briefing used` };
 }

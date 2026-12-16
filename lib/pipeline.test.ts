@@ -36,6 +36,9 @@ test("full chain: Sentinel finds the fire, Forecaster puts Kubwa in its path", a
   assert.ok(r.evacuation.routes.some((x) => x.town === "Kubwa"), JSON.stringify(r.evacuation));
   assert.ok(r.log.some((l) => l.agent === "Evacuation" && l.step === "Plan"));
   assert.match(r.briefing.priorities[0].action, /Evacuate Kubwa/);
+  const kubwa = r.herald.alerts.find((a) => a.town === "Kubwa");
+  assert.ok(kubwa?.messages.en && kubwa.messages.pcm, JSON.stringify(r.herald));
+  assert.ok(r.log.some((l) => l.agent === "Herald"));
 });
 
 test("weather outage does not break the run", async () => {

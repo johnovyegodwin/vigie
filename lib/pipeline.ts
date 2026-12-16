@@ -6,6 +6,7 @@ import { forecastEvent, type Forecast } from "./forecaster.ts";
 import { getWeather, getWeatherAt } from "./weather.ts";
 import { geminiBriefing, type Briefing } from "./brief.ts";
 import { planEvacuation, type EvacPlan } from "./evacuation.ts";
+import { alertFacts, runHerald, LANGS, type HeraldResult } from "./herald.ts";
 
 export const REGION_LABELS: Record<string, string> = {
   abuja: "the Federal Capital Territory (Abuja), Nigeria",
@@ -19,6 +20,7 @@ export type RunResult = SentinelReport & {
   region: string;
   forecasts: Forecast[];
   evacuation: EvacPlan;
+  herald: HeraldResult;
   briefing: Briefing;
   sourcesFailed: string[];
   ranAt: number;
@@ -102,11 +104,32 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
     report.log.push({ agent: "Evacuation", step: "Standby", detail: "no town in a fire's path; no evacuation needed" });
   }
 
-  const briefing = await geminiBriefing(report, REGION_LABELS[region] ?? region, {
-    forecasts,
-    evacuation,
-    replayLabel: replayDate ? `${new Date(report.windowEnd).toUTCString().slice(0, 22)} UTC` : undefined,
-  });
+  // Herald writes the public alerts while Gemini writes the briefing: both run at the same time.
+  const refMs = replayDate ? report.windowEnd : Date.now();
+  const facts = alertFacts(forecasts, evacuation, refMs);
+  const [briefing, herald] = await Promise.all([
+    geminiBriefing(report, REGION_LABELS[region] ?? region, {
+      forecasts,
+      evacuation,
+      replayLabel: replayDate ? `${new Date(report.windowEnd).toUTCString().slice(0, 22)} UTC` : undefined,
+    }),
+    runHerald(facts, { regionLabel: REGION_LABELS[region] ?? region }),
+  ]);
+  if (herald.alerts.length) {
+    const langs = new Set(herald.alerts.flatMap((a) => Object.keys(a.messages)));
+    const dropped = herald.alerts.reduce((n, a) => n + a.dropped.length, 0);
+    report.log.push({
+      agent: "Herald", step: "Alerts",
+      detail: `drafted SMS alerts for ${herald.alerts.map((a) => a.town).join(", ")} in ${[...langs].map((l) => LANGS[l as keyof typeof LANGS]).join(", ")}` +
+        (herald.source === "gemini" ? "" : " (fixed templates: Gemini unavailable)"),
+    });
+    report.log.push({
+      agent: "Herald", step: "Check",
+      detail: dropped
+        ? `${dropped} translation${dropped > 1 ? "s" : ""} failed the fact check (wrong name, time or number) and ${dropped > 1 ? "were" : "was"} withheld; the rest kept every name, time and the 112 number`
+        : "every message kept the town, destination, leave-by time and the 112 emergency number; held for human approval before sending",
+    });
+  }
   report.log.push({
     agent: "Sentinel", step: "Brief",
     detail: briefing.source === "gemini"
@@ -115,7 +138,7 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
   });
 
   return {
-    ...report, events: report.events.slice(0, 400), region, forecasts, evacuation, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
+    ...report, events: report.events.slice(0, 400), region, forecasts, evacuation, herald, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
     replay: replayDate ? { date: replayDate, at: report.windowEnd } : null,
   };
 }
