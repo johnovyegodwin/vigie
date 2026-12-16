@@ -2,7 +2,10 @@
 
 VIGIE watches satellite data for wildfires and, when one starts, a team of AI agents runs the first hour of the response: spread forecast, safe evacuation routes, shelters and multilingual alerts — with a human approving the plan.
 
-**Status:** Sentinel and Forecaster agents live over Abuja (FCT), Nigeria and West Africa.
+**Status:** Sentinel and Forecaster agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
+
+## Replay mode
+Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
 
 ## Agents
 | Agent | Job | Status |
@@ -16,7 +19,7 @@ VIGIE watches satellite data for wildfires and, when one starts, a team of AI ag
 
 ### How Sentinel works (`lib/sentinel.ts`)
 1. **Ingest** 5 days of detections from 4 NASA satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS).
-2. **Filter** persistent heat sources: a ~1 km spot that burns on 4+ of the last 5 days is a gas flare or industrial site, not a wildfire. (The Niger Delta has hundreds.)
+2. **Filter** persistent heat sources: a spot that burns on 4+ of the last 5 days within a tight ~1.3 km window is a gas flare or industrial site, not a wildfire. (The Niger Delta has hundreds.) The window is kept tight on purpose: a wider one wrongly hid real bush fires that burn near each other for days in peak season.
 3. **Cluster** the last 24 h of detections into fire events (detections within 1.5 km are the same fire; union-find on a spatial grid).
 4. **Assess** each event: confidence 0–100 from detection count, number of independent satellites, fire radiative power, NASA confidence flags and burn duration; threat level from distance to the nearest watched settlement (high ≤ 10 km, elevated ≤ 30 km).
 5. **Brief**: Gemini writes a short situation briefing from the scored events. Event ids it returns are checked against the real data, and if Gemini fails, a rule-based briefing is used so the system never stops.
@@ -47,7 +50,7 @@ Tests: `npm test`
 
 ## API
 `GET /api/fires?region=abuja|nigeria|westafrica|world&days=1-5&date=YYYY-MM-DD`
-`GET /api/run?region=abuja|nigeria|westafrica[&fresh=1]`
+`GET /api/run?region=abuja|nigeria|westafrica[&replay=YYYY-MM-DD][&fresh=1]`
 `GET /api/sentinel?region=abuja|nigeria|westafrica[&fresh=1]`
 `GET /api/health`
 
