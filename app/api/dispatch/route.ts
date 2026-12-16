@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatch, makeLimiter, validateDispatch } from "@/lib/dispatch";
-import { smsConfig } from "@/lib/sms";
+import { normaliseNg, smsConfig } from "@/lib/sms";
 
 export const dynamic = "force-dynamic";
 const allowSms = makeLimiter();
@@ -8,7 +8,8 @@ const allowSms = makeLimiter();
 // Tells the interface whether approving will send a real SMS or record a dry run.
 export function GET() {
   const { provider, to } = smsConfig();
-  return NextResponse.json({ provider, demoPhone: to ? `${to.slice(0, 4)}•••${to.slice(-3)}` : null });
+  const n = to ? normaliseNg(to) : null;
+  return NextResponse.json({ provider, demoPhone: n ? `+${n.slice(0, 6)}•••${n.slice(-2)}` : null });
 }
 
 export async function POST(req: NextRequest) {
