@@ -7,6 +7,7 @@ import { getWeather, getWeatherAt } from "./weather.ts";
 import { geminiBriefing, type Briefing } from "./brief.ts";
 import { planEvacuation, type EvacPlan } from "./evacuation.ts";
 import { alertFacts, runHerald, LANGS, type HeraldResult } from "./herald.ts";
+import { buildPlan, type CommandPlan } from "./commander.ts";
 
 export const REGION_LABELS: Record<string, string> = {
   abuja: "the Federal Capital Territory (Abuja), Nigeria",
@@ -21,6 +22,7 @@ export type RunResult = SentinelReport & {
   forecasts: Forecast[];
   evacuation: EvacPlan;
   herald: HeraldResult;
+  plan: CommandPlan;
   briefing: Briefing;
   sourcesFailed: string[];
   ranAt: number;
@@ -130,6 +132,14 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
         : "every message kept the town, destination, leave-by time and the 112 emergency number; held for human approval before sending",
     });
   }
+  // Commander: one plan, conflicts resolved, waiting for a human.
+  const plan = buildPlan(forecasts, evacuation, herald);
+  if (plan.status === "awaiting-approval") {
+    report.log.push({ agent: "Commander", step: "Plan", detail: plan.summary });
+    for (const c of plan.conflicts.slice(0, 3)) report.log.push({ agent: "Commander", step: "Conflict", detail: c.detail });
+  } else {
+    report.log.push({ agent: "Commander", step: "Standby", detail: plan.summary });
+  }
   report.log.push({
     agent: "Sentinel", step: "Brief",
     detail: briefing.source === "gemini"
@@ -138,7 +148,7 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
   });
 
   return {
-    ...report, events: report.events.slice(0, 400), region, forecasts, evacuation, herald, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
+    ...report, events: report.events.slice(0, 400), region, forecasts, evacuation, herald, plan, briefing, sourcesFailed: fires.sourcesFailed, ranAt: Date.now(),
     replay: replayDate ? { date: replayDate, at: report.windowEnd } : null,
   };
 }

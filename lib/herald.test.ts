@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { smsInfo, alertFacts, templateMessages, checkMessage, runHerald, watClock, type AlertFacts } from "./herald.ts";
+import { clean, smsInfo, alertFacts, templateMessages, checkMessage, runHerald, watClock, type AlertFacts } from "./herald.ts";
 import { forecastEvent } from "./forecaster.ts";
 import type { FireEvent } from "./sentinel.ts";
 import type { EvacPlan } from "./evacuation.ts";
@@ -84,4 +84,9 @@ test("Gemini down: English and Pidgin templates", async () => {
 
 test("nothing to announce", async () => {
   assert.deepEqual((await runHerald([])).alerts, []);
+});
+
+test("stray accent marks not attached to a letter are removed", () => {
+  assert.equal(clean("Ẹ lọ sí Lugbe lójú \u0323nà 46 km"), "Ẹ lọ sí Lugbe lójú nà 46 km");
+  assert.equal(clean("ọ̀nà"), "ọ̀nà".normalize("NFC"));
 });

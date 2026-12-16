@@ -133,13 +133,16 @@ export function checkMessage(text: unknown, f: AlertFacts, lang: Lang): string |
   return null;
 }
 
+/** Tidy model output: NFC, and drop stray accent marks that are not attached to a letter. */
+export const clean = (t: string) => t.normalize("NFC").replace(/(^|\s)[\u0300-\u036f]+/g, "$1").replace(/\s+/g, " ").trim();
+
 function build(f: AlertFacts, texts: Partial<Record<Lang, unknown>>): Alert {
   const messages: Partial<Record<Lang, Message>> = {};
   const dropped: Lang[] = [];
   for (const lang of Object.keys(LANGS) as Lang[]) {
     const t = texts[lang];
     if (t === undefined) continue;
-    if (checkMessage(t, f, lang) === null) messages[lang] = smsInfo((t as string).normalize("NFC").trim());
+    if (checkMessage(t, f, lang) === null) messages[lang] = smsInfo(clean(t as string));
     else dropped.push(lang);
   }
   return { ...f, messages, dropped };
