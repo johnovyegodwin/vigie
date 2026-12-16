@@ -13,6 +13,7 @@ function mockFetch(weatherOk: boolean) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("firms")) return new Response(CSV);
+    if (url.includes("archive-api")) return new Response(JSON.stringify({ hourly: { time: Array(48).fill(""), wind_speed_10m: Array(48).fill(30), wind_direction_10m: Array(48).fill(270), relative_humidity_2m: Array(48).fill(10), temperature_2m: Array(48).fill(35) } }));
     if (url.includes("open-meteo")) return weatherOk ? new Response(JSON.stringify(wxLoc)) : new Response("down", { status: 503 });
     throw new Error("unexpected " + url);
   }) as typeof fetch;
@@ -35,4 +36,19 @@ test("weather outage does not break the run", async () => {
   assert.equal(r.forecasts.length, 0);
   assert.ok(r.log.some((l) => l.agent === "Forecaster" && l.detail.includes("unavailable")));
   assert.equal(r.events.length, 1);
+});
+
+test("replay mode uses the archive and the replayed date", async () => {
+  const seen: string[] = [];
+  const base = globalThis.fetch;
+  mockFetch(true);
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (u: RequestInfo | URL, i?: RequestInit) => { seen.push(String(u)); return inner(u, i); }) as typeof fetch;
+  const r = await runVigie("abuja", "k", { replayDate: d });
+  globalThis.fetch = base;
+  assert.equal(r.replay?.date, d);
+  assert.ok(seen.some((u) => u.includes("archive-api")));
+  assert.ok(seen.filter((u) => u.includes("firms")).every((u) => /\/\d{4}-\d{2}-\d{2}$/.test(u)));
+  assert.equal(r.log[0].step, "Replay");
+  assert.ok(r.forecasts[0].weatherNow.windKmh === 30);
 });

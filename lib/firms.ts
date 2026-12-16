@@ -30,6 +30,15 @@ export const REGIONS: Record<string, string> = {
 
 // Three VIIRS satellites + MODIS: more passes means faster detection.
 export const SOURCES = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT"];
+// Older days come from NASA's standard-processing archive instead of near-real-time feeds.
+export const SOURCES_ARCHIVE = ["VIIRS_SNPP_SP", "VIIRS_NOAA20_SP", "VIIRS_NOAA21_SP", "MODIS_SP"];
+const NRT_DAYS = 55;
+
+export function sourcesFor(date?: string, now = Date.now()): string[] {
+  if (!date) return SOURCES;
+  const age = (now - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
+  return age > NRT_DAYS ? SOURCES_ARCHIVE : SOURCES;
+}
 
 const FIRMS_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv";
 
@@ -84,23 +93,33 @@ export async function getFires(opts: {
   if (!area) throw new Error(`Unknown region. Use one of: ${Object.keys(REGIONS).join(", ")}`);
   const fetcher = opts.fetcher ?? defaultFetcher;
 
-  // Query all satellites in parallel; one failing feed must not kill the response.
-  const results = await Promise.allSettled(
-    SOURCES.map(async (source) => {
-      let url = `${FIRMS_URL}/${opts.key}/${source}/${area}/${opts.days}`;
-      if (opts.date) url += `/${opts.date}`;
-      return parseFirmsCsv(await fetcher(url), source);
-    }),
-  );
+  const query = async (sources: string[]) => {
+    // Query all satellites in parallel; one failing feed must not kill the response.
+    const results = await Promise.allSettled(
+      sources.map(async (source) => {
+        let url = `${FIRMS_URL}/${opts.key}/${source}/${area}/${opts.days}`;
+        if (opts.date) url += `/${opts.date}`;
+        return parseFirmsCsv(await fetcher(url), source);
+      }),
+    );
+    const fires: Fire[] = [];
+    const sourcesFailed: string[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") fires.push(...r.value);
+      else sourcesFailed.push(`${sources[i]}: ${(r.reason as Error)?.message ?? r.reason}`);
+    });
+    return { fires, sourcesFailed, allFailed: sourcesFailed.length === sources.length };
+  };
 
-  const fires: Fire[] = [];
-  const sourcesFailed: string[] = [];
-  results.forEach((r, i) => {
-    if (r.status === "fulfilled") fires.push(...r.value);
-    else sourcesFailed.push(`${SOURCES[i]}: ${(r.reason as Error)?.message ?? r.reason}`);
-  });
-  if (sourcesFailed.length === SOURCES.length) {
-    throw new Error(`All satellite feeds failed: ${sourcesFailed.join(" | ")}`);
+  const first = sourcesFor(opts.date);
+  let res = await query(first);
+  // For past days NASA moves data from the near-real-time feeds to the archive over time:
+  // if the first set has nothing, try the other one.
+  if (opts.date && (res.allFailed || res.fires.length === 0)) {
+    const other = first === SOURCES ? SOURCES_ARCHIVE : SOURCES;
+    const alt = await query(other);
+    if (!alt.allFailed && alt.fires.length) res = alt;
   }
-  return { region: opts.region, bbox: area, count: fires.length, fires, sourcesFailed, fetchedAt: Date.now() };
+  if (res.allFailed) throw new Error(`All satellite feeds failed: ${res.sourcesFailed.join(" | ")}`);
+  return { region: opts.region, bbox: area, count: res.fires.length, fires: res.fires, sourcesFailed: res.sourcesFailed, fetchedAt: Date.now() };
 }

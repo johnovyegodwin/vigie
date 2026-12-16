@@ -29,7 +29,7 @@ test("Gemini error falls back to rules after retries", async () => {
   const b = await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake, retryDelayMs: 1 });
   assert.equal(b.source, "rules");
   assert.match(b.note ?? "", /429/);
-  assert.equal(calls, 4); // 2 models x 2 attempts
+  assert.equal(calls, 3); // main model once, lighter model twice
 });
 
 test("overloaded primary model falls over to the lighter model", async () => {

@@ -38,3 +38,40 @@ export async function getWeather(points: { lat: number; lon: number }[], hours =
     };
   });
 }
+
+/**
+ * Recorded weather for a past moment (Open-Meteo historical archive, ERA5 reanalysis):
+ * the `hours` hourly values starting at `startMs` (rounded down to the hour, UTC).
+ */
+export async function getWeatherAt(points: { lat: number; lon: number }[], startMs: number, hours = 6, fetcher: Fetcher = defaultFetcher): Promise<HourlyWeather[]> {
+  if (!points.length) return [];
+  const start = new Date(Math.floor(startMs / 3600_000) * 3600_000);
+  const day = start.toISOString().slice(0, 10);
+  const end = new Date(start.getTime() + 86_400_000).toISOString().slice(0, 10);
+  const lat = points.map((p) => p.lat.toFixed(4)).join(",");
+  const lon = points.map((p) => p.lon.toFixed(4)).join(",");
+  const url =
+    `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
+    `&start_date=${day}&end_date=${end}` +
+    `&hourly=wind_speed_10m,wind_direction_10m,relative_humidity_2m,temperature_2m&wind_speed_unit=kmh&timezone=UTC`;
+  const json = await fetcher(url);
+  const list = (Array.isArray(json) ? json : [json]) as { hourly?: Record<string, (number | string | null)[]> }[];
+  if (list.length !== points.length) throw new Error(`Open-Meteo archive returned ${list.length} locations for ${points.length}`);
+  const from = start.getUTCHours();
+  return list.map((loc) => {
+    const h = loc.hourly;
+    if (!h?.wind_speed_10m) throw new Error("Open-Meteo archive reply missing hourly data");
+    const pick = (k: string) => (h[k] as (number | null)[]).slice(from, from + hours).map((v) => (v === null ? NaN : Number(v)));
+    const out = {
+      time: (h.time as string[]).slice(from, from + hours),
+      windKmh: pick("wind_speed_10m"),
+      windFromDeg: pick("wind_direction_10m"),
+      rh: pick("relative_humidity_2m"),
+      tempC: pick("temperature_2m"),
+    };
+    if (out.windKmh.length < hours || out.windKmh.some((v) => !Number.isFinite(v))) {
+      throw new Error(`no recorded weather yet for ${day} (the archive lags a few days)`);
+    }
+    return out;
+  });
+}

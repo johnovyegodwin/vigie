@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gfdi, rosKmh, dangerOf, lengthToBreadth, ellipse, pointInPolygon, forecastEvent } from "./forecaster.ts";
-import { getWeather, type HourlyWeather } from "./weather.ts";
+import { getWeather, getWeatherAt, type HourlyWeather } from "./weather.ts";
 import type { FireEvent } from "./sentinel.ts";
 
 test("GFDI rises with wind and falls with humidity", () => {
@@ -60,4 +60,19 @@ test("zones never shrink when the wind reverses", () => {
   const w: HourlyWeather = { time: Array(6).fill(""), windKmh: Array(6).fill(25), windFromDeg: [270, 270, 270, 90, 90, 90], rh: Array(6).fill(12), tempC: Array(6).fill(34) };
   const f = forecastEvent(ev(9, 7), w);
   assert.ok(f.zones[2].headKm >= f.zones[1].headKm && f.zones[1].headKm >= f.zones[0].headKm);
+});
+
+test("archive weather is sliced from the replayed hour", async () => {
+  const hours = Array.from({ length: 48 }, (_, i) => i);
+  const loc = { hourly: { time: hours.map(String), wind_speed_10m: hours, wind_direction_10m: hours, relative_humidity_2m: hours, temperature_2m: hours } };
+  let url = "";
+  const r = await getWeatherAt([{ lat: 9, lon: 7 }], Date.parse("2026-01-10T13:40:00Z"), 6, async (u) => { url = u; return loc; });
+  assert.deepEqual(r[0].windKmh, [13, 14, 15, 16, 17, 18]);
+  assert.match(url, /archive-api.*start_date=2026-01-10&end_date=2026-01-11/);
+});
+
+test("archive gaps are reported, not silently used", async () => {
+  const nulls = Array(48).fill(null);
+  const loc = { hourly: { time: nulls.map(String), wind_speed_10m: nulls, wind_direction_10m: nulls, relative_humidity_2m: nulls, temperature_2m: nulls } };
+  await assert.rejects(getWeatherAt([{ lat: 9, lon: 7 }], Date.parse("2026-12-15T10:00:00Z"), 6, async () => loc), /archive lags/);
 });

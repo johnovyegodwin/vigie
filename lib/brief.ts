@@ -48,7 +48,7 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string): Briefing 
 export async function geminiBriefing(
   r: SentinelReport,
   regionLabel: string,
-  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; retryDelayMs?: number } = {},
+  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[]; retryDelayMs?: number; timeoutMs?: number; replayLabel?: string } = {},
 ): Promise<Briefing> {
   const apiKey = opts.apiKey ?? process.env.GEMINI_API_KEY;
   const fallback = rulesBriefing(r, regionLabel);
@@ -69,7 +69,7 @@ export async function geminiBriefing(
     settlementsInPath: f.atRisk.slice(0, 3).map((a) => ({ name: a.name, etaHours: a.etaHours, insideZoneWithinHours: a.inZoneHours })),
   }));
   const prompt = `You are SENTINEL, the fire-watch agent of VIGIE, an emergency command system for ${regionLabel}.
-It is dry season (Harmattan): many fires are agricultural or bush burning, but fires near settlements can still threaten lives and property.
+${opts.replayLabel ? `This is a REPLAY of real recorded data. Write the briefing as the duty officer would have received it at ${opts.replayLabel}.\n` : ""}It is dry season (Harmattan): many fires are agricultural or bush burning, but fires near settlements can still threaten lives and property.
 Below are fire events detected by NASA satellites in the last 24 hours, already scored by deterministic rules.
 Persistent heat sources (gas flares, industry) have already been removed: ${r.rejectedAsPersistent} detections at ${r.persistentSources.length} sites.
 Counts: ${JSON.stringify(r.counts)}. Total events: ${r.events.length}.
@@ -90,7 +90,7 @@ Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a sett
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: "application/json" },
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 12000),
     });
     if (!res.ok) {
       let msg = "";
@@ -107,20 +107,21 @@ Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a sett
     return { headline: parsed.headline, assessment: parsed.assessment, priorities, source: "gemini", model };
   };
 
+  // Speed matters in an emergency: one quick try on the main model, then straight to the
+  // lighter model (with one retry) if the main one is overloaded or slow.
+  const plan: [string, number][] = [[models[0], 1], [models[1], 2]];
   const errors: string[] = [];
-  for (const [i, model] of models.entries()) {
-    // Try each model twice; only overload/rate-limit errors are worth retrying.
-    for (let attempt = 0; attempt < 2; attempt++) {
+  for (const [model, attempts] of plan) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         return await call(model);
       } catch (e) {
         errors.push((e as Error).message);
         const status = (e as { status?: number }).status;
         if (status !== 503 && status !== 429) break;
-        if (attempt === 0) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 1500));
+        if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 1000));
       }
     }
-    if (i === models.length - 1) break;
   }
   // Never let the LLM take the system down: fall back to the rule-based briefing.
   return { ...fallback, note: `Gemini unavailable (${errors[errors.length - 1]}); rule-based briefing used` };
