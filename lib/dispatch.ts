@@ -3,10 +3,16 @@
 // registered phone; the other towns are logged as the broadcasts that would follow.
 import { PLACES } from "./places.ts";
 import { EMERGENCY_NUMBER, LANGS, smsInfo, type Lang } from "./herald.ts";
-import { sendSms, smsConfig, type SmsResult } from "./sms.ts";
+import { sendSms, smsConfig, type SmsTransaction } from "./sms.ts";
 
 export type DispatchRequest = { approver: string; alerts: { town: string; lang: Lang; text: string }[]; replay?: string };
-export type DispatchLogEntry = { at: string; town: string; lang: Lang; channel: string; status: "sent" | "dry run" | "failed" | "queued"; detail: string };
+export type DispatchLogEntry = {
+  at: string; town: string; lang: Lang; channel: string;
+  status: "sent" | "dry run" | "failed" | "uncertain" | "queued";
+  detail: string;
+  // Sanitised SMS transaction record (never contains credentials).
+  sms?: Pick<SmsTransaction, "reference" | "providerStatus" | "totalSent" | "cost">;
+};
 export type DispatchResult = { approvedBy: string; approvedAt: string; entries: DispatchLogEntry[] };
 
 const TOWNS = new Set(PLACES.map((p) => p.name));
@@ -47,18 +53,22 @@ export async function dispatch(req: DispatchRequest, opts: { allowSms: () => boo
   const cfg = smsConfig(env);
   const entries: DispatchLogEntry[] = [];
   const [first, ...rest] = req.alerts;
-  const prefix = req.replay ? `[VIGIE DEMO - replay of ${req.replay}, not a real emergency] ` : "[VIGIE DEMO - not a real emergency] ";
+  // A short demo label makes sure the message can never be mistaken for a real alert.
+  const prefix = req.replay ? `[DEMO replay ${req.replay}, not real] ` : "[DEMO, not a real emergency] ";
 
   if (cfg.provider === "none") {
     entries.push({ at, town: first.town, lang: first.lang, channel: "SMS", status: "dry run", detail: "No SMS provider configured: message recorded, not sent." });
   } else if (!opts.allowSms()) {
     entries.push({ at, town: first.town, lang: first.lang, channel: "SMS", status: "failed", detail: "Demo SMS limit reached (3 per 10 minutes). Try again later." });
   } else {
-    // The demo prefix makes sure the message can never be mistaken for a real alert.
-    const r: SmsResult = await send(prefix + first.text, env);
+    const t: SmsTransaction = await send(prefix + first.text, env);
+    const status = t.state === "success" ? "sent" : t.state === "uncertain" ? "uncertain" : t.state === "dry-run" ? "dry run" : "failed";
     entries.push({
-      at, town: first.town, lang: first.lang, channel: `SMS via ${r.provider === "africastalking" ? "Africa's Talking" : "Twilio"} to the demo phone`,
-      status: r.ok ? "sent" : "failed", detail: r.ok ? `delivered to the network (id ${r.id})` : r.error ?? "unknown error",
+      at, town: first.town, lang: first.lang, channel: "SMS via eBulkSMS to the demo phone", status,
+      detail: t.state === "success"
+        ? `accepted by eBulkSMS (${t.totalSent ?? 1} sent${t.cost !== undefined ? `, cost ${t.cost}` : ""}, ref ${t.reference})`
+        : `${t.error ?? "not sent"} (ref ${t.reference})`,
+      sms: { reference: t.reference, providerStatus: t.providerStatus, totalSent: t.totalSent, cost: t.cost },
     });
   }
   for (const a of rest) {
