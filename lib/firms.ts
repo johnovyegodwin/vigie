@@ -1,0 +1,101 @@
+// NASA FIRMS client: live satellite fire detections.
+export type Fire = {
+  lat: number;
+  lon: number;
+  frp: number; // fire radiative power, MW
+  confidence: string;
+  date: string;
+  time: string;
+  daynight: string;
+  source: string;
+};
+
+export type FiresResult = {
+  region: string;
+  bbox: string;
+  count: number;
+  fires: Fire[];
+  sourcesFailed: string[];
+  fetchedAt: number;
+};
+
+// west,south,east,north
+export const REGIONS: Record<string, string> = {
+  provence: "4.2,42.9,7.8,44.6",
+  mediterranean: "-10,30,37,47",
+  world: "world",
+};
+
+// Three VIIRS satellites + MODIS: more passes means faster detection.
+export const SOURCES = ["VIIRS_SNPP_NRT", "VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT", "MODIS_NRT"];
+
+const FIRMS_URL = "https://firms.modaps.eosdis.nasa.gov/api/area/csv";
+
+export function parseFirmsCsv(text: string, source: string): Fire[] {
+  const trimmed = text.trim();
+  if (/^(invalid|error|<)/i.test(trimmed)) throw new Error(trimmed.slice(0, 200));
+  const lines = trimmed.split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const header = lines[0].split(",");
+  const col = (name: string) => header.indexOf(name);
+  const iLat = col("latitude"), iLon = col("longitude"), iFrp = col("frp"), iConf = col("confidence"),
+    iDate = col("acq_date"), iTime = col("acq_time"), iDn = col("daynight");
+  if (iLat < 0 || iLon < 0) throw new Error("Unexpected FIRMS format: no latitude/longitude columns");
+
+  const fires: Fire[] = [];
+  for (const line of lines.slice(1)) {
+    const c = line.split(",");
+    const lat = Number(c[iLat]), lon = Number(c[iLon]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || c[iLat] === "" || c[iLon] === "") continue; // skip bad rows
+    fires.push({
+      lat, lon,
+      frp: Number(c[iFrp]) || 0,
+      confidence: c[iConf] ?? "",
+      date: c[iDate] ?? "",
+      time: c[iTime] ?? "",
+      daynight: c[iDn] ?? "",
+      source,
+    });
+  }
+  return fires;
+}
+
+type Fetcher = (url: string) => Promise<string>;
+
+const defaultFetcher: Fetcher = async (url) => {
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+};
+
+export async function getFires(opts: {
+  key: string;
+  region: string;
+  days: number;
+  date?: string;
+  fetcher?: Fetcher;
+}): Promise<FiresResult> {
+  const area = REGIONS[opts.region];
+  if (!area) throw new Error(`Unknown region. Use one of: ${Object.keys(REGIONS).join(", ")}`);
+  const fetcher = opts.fetcher ?? defaultFetcher;
+
+  // Query all satellites in parallel; one failing feed must not kill the response.
+  const results = await Promise.allSettled(
+    SOURCES.map(async (source) => {
+      let url = `${FIRMS_URL}/${opts.key}/${source}/${area}/${opts.days}`;
+      if (opts.date) url += `/${opts.date}`;
+      return parseFirmsCsv(await fetcher(url), source);
+    }),
+  );
+
+  const fires: Fire[] = [];
+  const sourcesFailed: string[] = [];
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") fires.push(...r.value);
+    else sourcesFailed.push(`${SOURCES[i]}: ${(r.reason as Error)?.message ?? r.reason}`);
+  });
+  if (sourcesFailed.length === SOURCES.length) {
+    throw new Error(`All satellite feeds failed: ${sourcesFailed.join(" | ")}`);
+  }
+  return { region: opts.region, bbox: area, count: fires.length, fires, sourcesFailed, fetchedAt: Date.now() };
+}
