@@ -1,82 +1,121 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
-import type { Fire, FiresResult } from "@/lib/firms";
+import type { FireEvent, LogEntry, PersistentSource, SentinelReport, ThreatLevel } from "@/lib/sentinel";
+import type { Briefing } from "@/lib/brief";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
-type Region = "provence" | "mediterranean" | "world";
-const VIEWS: Record<Region, { center: [number, number]; zoom: number }> = {
-  provence: { center: [5.45, 43.53], zoom: 7.5 }, // Aix-en-Provence
-  mediterranean: { center: [12, 39], zoom: 4 },
-  world: { center: [10, 15], zoom: 1.6 },
+type Region = "abuja" | "nigeria" | "westafrica";
+const VIEWS: Record<Region, { center: [number, number]; zoom: number; label: string }> = {
+  abuja: { center: [7.3, 9.0], zoom: 8.6, label: "Abuja (FCT)" },
+  nigeria: { center: [8.2, 9.1], zoom: 5.6, label: "Nigeria" },
+  westafrica: { center: [0, 11], zoom: 4, label: "West Africa" },
 };
+const THREAT_COLOR: Record<ThreatLevel, string> = { high: "#ff3b30", elevated: "#ff9f0a", low: "#ffd60a" };
 
-function toGeoJSON(fires: Fire[]): GeoJSON.FeatureCollection {
+type Report = SentinelReport & { region: string; briefing: Briefing; sourcesFailed: string[]; ranAt: number };
+
+function eventsGeo(events: FireEvent[]): GeoJSON.FeatureCollection {
   return {
     type: "FeatureCollection",
-    features: fires.map((f) => ({
+    features: events.map((e) => ({
       type: "Feature",
-      geometry: { type: "Point", coordinates: [f.lon, f.lat] },
-      properties: f,
+      geometry: { type: "Point", coordinates: [e.lon, e.lat] },
+      properties: { id: e.id, threat: e.threat, confidence: e.confidence, frp: e.totalFrp, radius: e.radiusKm },
     })),
   };
 }
+function persistentGeo(src: PersistentSource[]): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: src.map((s) => ({ type: "Feature", geometry: { type: "Point", coordinates: [s.lon, s.lat] }, properties: s })),
+  };
+}
+const ago = (ts: number) => {
+  const h = (Date.now() - ts) / 3600_000;
+  return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : `${Math.round(h)} h ago`;
+};
 
 export default function Home() {
   const mapRef = useRef<MLMap | null>(null);
-  const [region, setRegion] = useState<Region>("provence");
-  const [days, setDays] = useState(1);
-  const [data, setData] = useState<FiresResult | null>(null);
+  const reportRef = useRef<Report | null>(null);
+  const [region, setRegion] = useState<Region>("abuja");
+  const [report, setReport] = useState<Report | null>(null);
+  const [visibleLog, setVisibleLog] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
 
-  async function load(r: Region = region, d: number = days) {
+  function paint() {
+    const map = mapRef.current, r = reportRef.current;
+    if (!map || !r || !map.getSource("events")) return;
+    (map.getSource("events") as GeoJSONSource).setData(eventsGeo(r.events));
+    (map.getSource("persistent") as GeoJSONSource).setData(persistentGeo(r.persistentSources));
+  }
+
+  async function run(r: Region = region, fresh = false) {
     setLoading(true);
     setError("");
+    setVisibleLog([{ agent: "Sentinel", step: "Scan", detail: `Querying 4 NASA satellites over ${VIEWS[r].label}…` }]);
     try {
-      const res = await fetch(`/api/fires?region=${r}&days=${d}`);
+      const res = await fetch(`/api/sentinel?region=${r}${fresh ? "&fresh=1" : ""}`);
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Request failed");
-      setData(json);
-      (mapRef.current?.getSource("fires") as GeoJSONSource | undefined)?.setData(toGeoJSON(json.fires));
+      if (!res.ok) throw new Error(json.error || "Sentinel failed");
+      reportRef.current = json;
+      setReport(json);
+      paint();
+      // Reveal the agent's steps one by one so people can follow its reasoning.
+      json.log.forEach((entry: LogEntry, i: number) => setTimeout(() => setVisibleLog((l) => [...l, entry]), 350 * (i + 1)));
     } catch (e) {
-      setError((e as Error).message || "Could not load fire data");
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    const map = new maplibregl.Map({ container: "map", style: STYLE, ...VIEWS.provence });
+    run("abuja"); // start fetching straight away, in parallel with the map
+    const map = new maplibregl.Map({ container: "map", style: STYLE, center: VIEWS.abuja.center, zoom: VIEWS.abuja.zoom });
     map.addControl(new maplibregl.NavigationControl(), "bottom-right");
     map.on("load", () => {
-      map.addSource("fires", { type: "geojson", data: toGeoJSON([]) });
+      map.addSource("persistent", { type: "geojson", data: persistentGeo([]) });
+      map.addSource("events", { type: "geojson", data: eventsGeo([]) });
       map.addLayer({
-        id: "fires-glow", type: "circle", source: "fires",
+        id: "persistent", type: "circle", source: "persistent",
+        paint: { "circle-radius": 4, "circle-color": "#8e8e93", "circle-opacity": 0.7, "circle-stroke-width": 1, "circle-stroke-color": "#48484a" },
+      });
+      const color: maplibregl.ExpressionSpecification = ["match", ["get", "threat"], "high", THREAT_COLOR.high, "elevated", THREAT_COLOR.elevated, THREAT_COLOR.low];
+      map.addLayer({
+        id: "events-glow", type: "circle", source: "events",
         paint: {
-          "circle-radius": ["interpolate", ["linear"], ["get", "frp"], 0, 8, 50, 16, 300, 28],
-          "circle-color": "#ff4d00", "circle-opacity": 0.25, "circle-blur": 1,
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, ["+", 6, ["*", 2, ["get", "radius"]]], 10, ["+", 14, ["*", 10, ["get", "radius"]]]],
+          "circle-color": color, "circle-opacity": 0.22, "circle-blur": 0.9,
         },
       });
       map.addLayer({
-        id: "fires-core", type: "circle", source: "fires",
+        id: "events-core", type: "circle", source: "events",
         paint: {
-          "circle-radius": ["interpolate", ["linear"], ["get", "frp"], 0, 2.5, 300, 6],
-          "circle-color": ["interpolate", ["linear"], ["get", "frp"], 0, "#ffb347", 50, "#ff6a2b", 300, "#ff2020"],
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 2.5, 10, 6],
+          "circle-color": color, "circle-stroke-width": 1, "circle-stroke-color": "#000",
         },
       });
-      map.on("click", "fires-core", (e) => {
-        const p = e.features?.[0]?.properties as Fire | undefined;
+      map.on("click", "events-core", (e) => {
+        const id = e.features?.[0]?.properties?.id as string | undefined;
+        if (id) setSelected(id);
+      });
+      map.on("click", "persistent", (e) => {
+        const p = e.features?.[0]?.properties as PersistentSource | undefined;
         if (!p) return;
-        new maplibregl.Popup()
-          .setLngLat(e.lngLat)
-          .setHTML(`<div style="color:#111;font-size:12px"><b>${p.source}</b><br/>${p.date} ${p.time} UTC (${p.daynight === "D" ? "day" : "night"})<br/>Fire power: ${p.frp} MW<br/>Confidence: ${p.confidence}</div>`)
+        new maplibregl.Popup().setLngLat(e.lngLat)
+          .setHTML(`<div style="color:#111;font-size:12px"><b>Persistent heat source</b><br/>Burning on ${p.days} of the last 5 days<br/>Likely a gas flare or industrial site — ignored by Sentinel</div>`)
           .addTo(map);
       });
-      map.on("mouseenter", "fires-core", () => (map.getCanvas().style.cursor = "pointer"));
-      map.on("mouseleave", "fires-core", () => (map.getCanvas().style.cursor = ""));
+      for (const l of ["events-core", "persistent"]) {
+        map.on("mouseenter", l, () => (map.getCanvas().style.cursor = "pointer"));
+        map.on("mouseleave", l, () => (map.getCanvas().style.cursor = ""));
+      }
       mapRef.current = map;
-      load("provence", 1);
+      paint();
     });
     return () => map.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -84,34 +123,98 @@ export default function Home() {
 
   function changeRegion(r: Region) {
     setRegion(r);
-    mapRef.current?.flyTo({ ...VIEWS[r], duration: 1500 });
-    load(r, days);
+    setSelected(null);
+    mapRef.current?.flyTo({ center: VIEWS[r].center, zoom: VIEWS[r].zoom, duration: 1500 });
+    run(r);
   }
+
+  function focus(e: FireEvent) {
+    setSelected(e.id);
+    mapRef.current?.flyTo({ center: [e.lon, e.lat], zoom: 11, duration: 1400 });
+  }
+
+  const sel = report?.events.find((e) => e.id === selected);
+  const watchList = report?.events.filter((e) => e.threat !== "low").slice(0, 8) ?? [];
 
   return (
     <>
       <div id="map" />
-      <div className="panel">
+      <aside className="panel">
         <div className="brand">VIG<span>I</span>E</div>
-        <div className="sub">Autonomous crisis command · live satellite watch</div>
+        <div className="sub">Autonomous crisis command · {VIEWS[region].label}</div>
         <div className="row">
           <select value={region} onChange={(e) => changeRegion(e.target.value as Region)}>
-            <option value="provence">Provence</option>
-            <option value="mediterranean">Mediterranean</option>
-            <option value="world">World</option>
+            <option value="abuja">Abuja (FCT)</option>
+            <option value="nigeria">Nigeria</option>
+            <option value="westafrica">West Africa</option>
           </select>
-          <select value={days} onChange={(e) => { const d = Number(e.target.value); setDays(d); load(region, d); }}>
-            <option value={1}>Last 24 h</option>
-            <option value={2}>Last 48 h</option>
-            <option value={5}>Last 5 days</option>
-          </select>
+          <button onClick={() => run(region, true)} disabled={loading}>{loading ? "Scanning…" : "Run Sentinel"}</button>
         </div>
-        <div className="row"><button onClick={() => load()}>{loading ? "Scanning…" : "Refresh"}</button></div>
-        <div className="stat">{data ? data.count.toLocaleString() : "—"}<small>active fire detections (NASA FIRMS)</small></div>
-        {data?.count === 0 && <div className="note">No fires here right now. Try Mediterranean or World.</div>}
-        {data && data.sourcesFailed.length > 0 && <div className="note">Some satellite feeds were unavailable; showing the rest.</div>}
+
+        {report && (
+          <div className="stats">
+            <div><b style={{ color: THREAT_COLOR.high }}>{report.counts.high}</b><small>high threat</small></div>
+            <div><b style={{ color: THREAT_COLOR.elevated }}>{report.counts.elevated}</b><small>elevated</small></div>
+            <div><b style={{ color: THREAT_COLOR.low }}>{report.counts.low}</b><small>rural fires</small></div>
+            <div><b style={{ color: "#8e8e93" }}>{report.persistentSources.length}</b><small>flares ignored</small></div>
+          </div>
+        )}
+
+        {report && (
+          <section className="brief">
+            <div className="label">Sentinel briefing {report.briefing.source === "gemini" ? "· Gemini" : "· rules"}</div>
+            <div className="headline">{report.briefing.headline}</div>
+            <p>{report.briefing.assessment}</p>
+            {report.briefing.priorities.map((p) => {
+              const ev = report.events.find((e) => e.id === p.eventId);
+              return (
+                <button key={p.eventId} className="prio" onClick={() => ev && focus(ev)}>
+                  <span>{ev ? `${ev.nearest.km} km ${ev.nearest.direction} of ${ev.nearest.name}` : p.eventId}</span>
+                  <small>{p.action}</small>
+                </button>
+              );
+            })}
+          </section>
+        )}
+
+        <section className="log">
+          <div className="label">Agent activity</div>
+          {visibleLog.map((l, i) => (
+            <div key={i} className="logline"><span className="agent">{l.agent}</span> <b>{l.step}</b> — {l.detail}</div>
+          ))}
+        </section>
+
+        {watchList.length > 0 && (
+          <section>
+            <div className="label">Watch list</div>
+            {watchList.map((e) => (
+              <button key={e.id} className={`event ${selected === e.id ? "on" : ""}`} onClick={() => focus(e)}>
+                <i style={{ background: THREAT_COLOR[e.threat] }} />
+                <span>{e.nearest.km} km {e.nearest.direction} of {e.nearest.name}</span>
+                <small>{e.confidence}/100</small>
+              </button>
+            ))}
+          </section>
+        )}
+        {report && report.sourcesFailed.length > 0 && <div className="note">Some satellite feeds were unavailable; analysis uses the rest.</div>}
         {error && <div className="note err">{error}</div>}
-      </div>
+      </aside>
+
+      {sel && (
+        <aside className="detail">
+          <button className="close" onClick={() => setSelected(null)}>×</button>
+          <div className="label" style={{ color: THREAT_COLOR[sel.threat] }}>{sel.threat} threat · {sel.status}</div>
+          <div className="headline">{sel.nearest.km} km {sel.nearest.direction} of {sel.nearest.name}</div>
+          <div className="kv"><span>Confidence</span><b>{sel.confidence}/100</b></div>
+          <div className="kv"><span>Detections</span><b>{sel.detections}</b></div>
+          <div className="kv"><span>Satellites</span><b>{sel.satellites.length}</b></div>
+          <div className="kv"><span>Fire power</span><b>{sel.totalFrp} MW</b></div>
+          <div className="kv"><span>Size</span><b>~{sel.radiusKm} km radius</b></div>
+          <div className="kv"><span>Last seen</span><b>{ago(sel.lastSeen)}</b></div>
+          <div className="label" style={{ marginTop: 10 }}>Why Sentinel flagged it</div>
+          <ul>{sel.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+        </aside>
+      )}
     </>
   );
 }
