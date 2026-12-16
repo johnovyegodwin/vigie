@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
-import type { FireEvent, LogEntry, PersistentSource, SentinelReport, ThreatLevel } from "@/lib/sentinel";
-import type { Briefing } from "@/lib/brief";
+import type { FireEvent, LogEntry, PersistentSource, ThreatLevel } from "@/lib/sentinel";
+import type { RunResult } from "@/lib/pipeline";
+import type { Forecast } from "@/lib/forecaster";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 type Region = "abuja" | "nigeria" | "westafrica";
@@ -13,7 +14,7 @@ const VIEWS: Record<Region, { center: [number, number]; zoom: number; label: str
 };
 const THREAT_COLOR: Record<ThreatLevel, string> = { high: "#ff3b30", elevated: "#ff9f0a", low: "#ffd60a" };
 
-type Report = SentinelReport & { region: string; briefing: Briefing; sourcesFailed: string[]; ranAt: number };
+type Report = RunResult;
 
 function eventsGeo(events: FireEvent[]): GeoJSON.FeatureCollection {
   return {
@@ -23,6 +24,19 @@ function eventsGeo(events: FireEvent[]): GeoJSON.FeatureCollection {
       geometry: { type: "Point", coordinates: [e.lon, e.lat] },
       properties: { id: e.id, threat: e.threat, confidence: e.confidence, frp: e.totalFrp, radius: e.radiusKm },
     })),
+  };
+}
+function zonesGeo(forecasts: Forecast[]): GeoJSON.FeatureCollection {
+  // Largest first so the smaller, more urgent zones draw on top.
+  return {
+    type: "FeatureCollection",
+    features: forecasts.flatMap((f) =>
+      [...f.zones].reverse().map((z) => ({
+        type: "Feature" as const,
+        geometry: { type: "Polygon" as const, coordinates: [z.polygon] },
+        properties: { eventId: f.eventId, hours: z.hours },
+      })),
+    ),
   };
 }
 function persistentGeo(src: PersistentSource[]): GeoJSON.FeatureCollection {
@@ -51,16 +65,18 @@ export default function Home() {
     if (!map || !r || !map.getSource("events")) return;
     (map.getSource("events") as GeoJSONSource).setData(eventsGeo(r.events));
     (map.getSource("persistent") as GeoJSONSource).setData(persistentGeo(r.persistentSources));
+    (map.getSource("zones") as GeoJSONSource).setData(zonesGeo(r.forecasts));
   }
 
   async function run(r: Region = region, fresh = false) {
     setLoading(true);
     setError("");
     setVisibleLog([{ agent: "Sentinel", step: "Scan", detail: `Querying 4 NASA satellites over ${VIEWS[r].label}…` }]);
+    setSelected(null);
     try {
-      const res = await fetch(`/api/sentinel?region=${r}${fresh ? "&fresh=1" : ""}`);
+      const res = await fetch(`/api/run?region=${r}${fresh ? "&fresh=1" : ""}`);
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Sentinel failed");
+      if (!res.ok) throw new Error(json.error || "Agent run failed");
       reportRef.current = json;
       setReport(json);
       paint();
@@ -80,6 +96,16 @@ export default function Home() {
     map.on("load", () => {
       map.addSource("persistent", { type: "geojson", data: persistentGeo([]) });
       map.addSource("events", { type: "geojson", data: eventsGeo([]) });
+      map.addSource("zones", { type: "geojson", data: zonesGeo([]) });
+      // Forecaster danger zones: 6 h faint, 1 h strongest.
+      map.addLayer({
+        id: "zones-fill", type: "fill", source: "zones",
+        paint: { "fill-color": ["match", ["get", "hours"], 1, "#ff3b30", 3, "#ff6a2b", "#ff9f0a"], "fill-opacity": ["match", ["get", "hours"], 1, 0.35, 3, 0.2, 0.1] },
+      });
+      map.addLayer({
+        id: "zones-line", type: "line", source: "zones",
+        paint: { "line-color": ["match", ["get", "hours"], 1, "#ff3b30", 3, "#ff6a2b", "#ff9f0a"], "line-width": 1, "line-dasharray": [2, 2], "line-opacity": 0.8 },
+      });
       map.addLayer({
         id: "persistent", type: "circle", source: "persistent",
         paint: { "circle-radius": 4, "circle-color": "#8e8e93", "circle-opacity": 0.7, "circle-stroke-width": 1, "circle-stroke-color": "#48484a" },
@@ -134,6 +160,7 @@ export default function Home() {
   }
 
   const sel = report?.events.find((e) => e.id === selected);
+  const fc = report?.forecasts.find((f) => f.eventId === selected);
   const watchList = report?.events.filter((e) => e.threat !== "low").slice(0, 8) ?? [];
 
   return (
@@ -180,7 +207,7 @@ export default function Home() {
         <section className="log">
           <div className="label">Agent activity</div>
           {visibleLog.map((l, i) => (
-            <div key={i} className="logline"><span className="agent">{l.agent}</span> <b>{l.step}</b> — {l.detail}</div>
+            <div key={i} className="logline"><span className={`agent ${l.agent.toLowerCase()}`}>{l.agent}</span> <b>{l.step}</b> — {l.detail}</div>
           ))}
         </section>
 
@@ -213,6 +240,26 @@ export default function Home() {
           <div className="kv"><span>Last seen</span><b>{ago(sel.lastSeen)}</b></div>
           <div className="label" style={{ marginTop: 10 }}>Why Sentinel flagged it</div>
           <ul>{sel.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          {fc && (
+            <>
+              <div className="label" style={{ marginTop: 12 }}>Forecaster · next 6 hours</div>
+              <div className="kv"><span>Fire danger</span><b>{fc.danger}</b></div>
+              <div className="kv"><span>Wind</span><b>{fc.weatherNow.windKmh} km/h from {fc.weatherNow.windFrom}</b></div>
+              <div className="kv"><span>Humidity · temp</span><b>{fc.weatherNow.rh}% · {fc.weatherNow.tempC}°C</b></div>
+              <div className="kv"><span>Spreading toward</span><b>{fc.spreadToward}</b></div>
+              {fc.zones.map((z) => (
+                <div className="kv" key={z.hours}><span>Worst case in {z.hours} h</span><b>{z.headKm.toFixed(1)} km</b></div>
+              ))}
+              <div className="label" style={{ marginTop: 10 }}>Settlements in its path</div>
+              {fc.atRisk.length ? (
+                <ul>{fc.atRisk.slice(0, 5).map((a) => (
+                  <li key={a.name}><b>{a.name}</b> · {a.distanceKm} km{a.etaHours !== null ? ` · could be reached in ~${a.etaHours} h` : ""}{a.inZoneHours !== null ? ` · inside ${a.inZoneHours} h zone` : ""}</li>
+                ))}</ul>
+              ) : <p>None of the watched settlements is downwind.</p>}
+              <p className="fine">Worst-case envelope from live wind and humidity (McArthur grassland model). Assumes continuous dry grass; roads, rivers and firebreaks can stop it sooner.</p>
+            </>
+          )}
+          {!fc && sel.threat === "low" && <p className="fine">Rural fire: Forecaster only projects fires that threaten a settlement.</p>}
         </aside>
       )}
     </>

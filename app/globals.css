@@ -6,7 +6,7 @@ html, body { margin: 0; height: 100%; background: #07090d; color: #e6e9ef;
 .panel, .detail { position: absolute; z-index: 2; background: rgba(10,13,19,0.9); border: 1px solid #1f2633;
   border-radius: 12px; padding: 16px; backdrop-filter: blur(8px); }
 .panel { top: 16px; left: 16px; bottom: 16px; width: 360px; overflow-y: auto; }
-.detail { top: 16px; right: 16px; width: 290px; }
+.detail { top: 16px; right: 16px; width: 310px; max-height: calc(100% - 32px); overflow-y: auto; }
 
 .brand { font-weight: 800; letter-spacing: 0.18em; font-size: 20px; }
 .brand span { color: #ff6a2b; }
@@ -38,6 +38,7 @@ button:hover { border-color: #ff6a2b; }
 .logline { font-size: 11px; line-height: 1.45; color: #aab2c0; padding: 4px 0; border-bottom: 1px dashed #1a2130;
   animation: in 0.35s ease-out; }
 .logline .agent { color: #ff6a2b; }
+.logline .agent.forecaster { color: #64d2ff; }
 @keyframes in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .event { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; }
@@ -59,3 +60,4 @@ ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: #c7ccd6; line-
   .panel { width: auto; right: 16px; bottom: auto; max-height: 55vh; }
   .detail { top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; }
 }
+.fine { font-size: 11px; color: #6b7385; line-height: 1.4; }
