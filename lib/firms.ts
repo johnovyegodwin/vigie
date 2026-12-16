@@ -8,6 +8,7 @@ export type Fire = {
   time: string;
   daynight: string;
   source: string;
+  ts: number; // acquisition time, ms since epoch (UTC)
 };
 
 export type FiresResult = {
@@ -21,8 +22,9 @@ export type FiresResult = {
 
 // west,south,east,north
 export const REGIONS: Record<string, string> = {
-  provence: "4.2,42.9,7.8,44.6",
-  mediterranean: "-10,30,37,47",
+  abuja: "6.6,8.4,7.9,9.6", // Federal Capital Territory and surroundings
+  nigeria: "2.6,4.2,14.7,13.9",
+  westafrica: "-18,4,16,18",
   world: "world",
 };
 
@@ -47,12 +49,15 @@ export function parseFirmsCsv(text: string, source: string): Fire[] {
     const c = line.split(",");
     const lat = Number(c[iLat]), lon = Number(c[iLon]);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || c[iLat] === "" || c[iLon] === "") continue; // skip bad rows
+    const date = c[iDate] ?? "";
+    const time = (c[iTime] ?? "").padStart(4, "0"); // FIRMS sends "20" for 00:20
+    const ts = Date.parse(`${date}T${time.slice(0, 2)}:${time.slice(2, 4)}:00Z`);
     fires.push({
-      lat, lon,
+      lat, lon, ts: Number.isFinite(ts) ? ts : 0,
       frp: Number(c[iFrp]) || 0,
       confidence: c[iConf] ?? "",
-      date: c[iDate] ?? "",
-      time: c[iTime] ?? "",
+      date,
+      time,
       daynight: c[iDn] ?? "",
       source,
     });
