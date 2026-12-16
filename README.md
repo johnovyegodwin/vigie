@@ -7,6 +7,10 @@ VIGIE watches satellite data for wildfires and, when one starts, a team of AI ag
 ## Replay mode
 Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
 
+**Demo days** (found by scanning two dry seasons of recorded weather around Abuja for the highest fire danger, then replaying the worst days):
+- [11 Feb 2025](https://vigie-sepia.vercel.app/?replay=2025-02-11): Harmattan wind from the NE, high fire danger; two fires projected to reach Bwari in ~4.5–5 h.
+- [16 Feb 2026](https://vigie-sepia.vercel.app/?replay=2026-02-16): a fire projected to reach Bwari in ~3 h.
+
 ## Agents
 | Agent | Job | Status |
 |---|---|---|
