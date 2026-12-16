@@ -292,7 +292,7 @@ export default function Home() {
                 <span>
                   <b>{r.town} → {r.destination}</b>
                   <small>
-                    {r.distanceKm} km · ~{r.durationMin} min · {r.status === "clear" ? "clear of the fire" : "passes the outer 6 h zone"}
+                    {r.distanceKm} km · ~{r.durationMin} min · {r.status === "clear" ? "clear of the fire" : "crosses a danger zone before the fire can get there"}
                     {r.leaveWithinHours !== null ? ` · leave within ${Math.max(0, r.leaveWithinHours)} h` : ""}
                   </small>
                 </span>
@@ -359,8 +359,10 @@ export default function Home() {
               {report?.evacuation?.routes.filter((r) => r.fireId === fc.eventId).map((r) => (
                 <div key={r.town} className="evac">
                   <b>Evacuate {r.town} → {r.destination}</b>
-                  <span>{r.distanceKm} km by road · ~{r.durationMin} min · {r.status === "clear" ? "clear of all danger zones" : `${r.exposureKm.h6} km through the outer 6 h zone`}</span>
-                  {r.leaveWithinHours !== null && <span>Leave within <b>{Math.max(0, r.leaveWithinHours)} h</b> (1 h safety margin)</span>}
+                  <span>{r.distanceKm} km by road · ~{r.durationMin} min · {r.status === "clear"
+                    ? "clear of all danger zones"
+                    : `${Math.round((r.exposureKm.h1 + r.exposureKm.h3 + r.exposureKm.h6) * 10) / 10} km through danger zones, passed before the fire can arrive`}</span>
+                  {r.leaveWithinHours !== null && <span>Leave within <b>{Math.max(0, r.leaveWithinHours)} h</b> (safety margins included)</span>}
                 </div>
               ))}
               <p className="fine">Worst-case envelope from live wind and humidity (McArthur grassland model). Assumes continuous dry grass; roads, rivers and firebreaks can stop it sooner.</p>
