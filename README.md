@@ -2,7 +2,7 @@
 
 VIGIE watches satellite data for wildfires and, when one starts, a team of AI agents runs the first hour of the response: spread forecast, safe evacuation routes, shelters and multilingual alerts — with a human approving the plan.
 
-**Status:** Sentinel, Forecaster and Evacuation agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
+**Status:** Sentinel, Forecaster, Evacuation and Herald agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
 
 ## Replay mode
 Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
@@ -18,7 +18,7 @@ Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents
 | **Forecaster** | Pulls live wind and humidity for every threatening fire, projects 1/3/6 h spread zones and lists the settlements in the path with an ETA | ✅ live |
 | **Evacuation** | Finds real road routes out of every town in a fire's path, checks them against the danger zones and says when people must leave | ✅ live |
 | Logistics | Matches people to shelters and hospitals | planned |
-| Herald | Writes alerts in English, Hausa, Yoruba, Igbo and Pidgin | planned |
+| **Herald** | Writes SMS-sized public alerts for every threatened town in English, Hausa, Yoruba, Igbo and Nigerian Pidgin, and fact-checks every message | ✅ live |
 | Commander | Resolves conflicts and produces one plan for human approval | planned |
 
 ### How Sentinel works (`lib/sentinel.ts`)
@@ -45,11 +45,19 @@ If the weather service is down, the run continues without forecasts and logs why
 5. **When**: leave-by time = the earlier of (fire arrival at the town − travel time − 1 h) and the time the route itself stays passable.
 6. If no safe route exists (or the router is down, or the 20 s routing budget runs out), the town is flagged for a human decision instead of guessing.
 
+### How Herald works (`lib/herald.ts`)
+1. **Facts are computed, not generated**: town, distance and direction of the fire, arrival time, destination, route length and the leave-by clock time in West Africa Time.
+2. **Gemini only words and translates** those facts, in parallel with the briefing so the run is no slower.
+3. **Fact check per message**: each one must keep the town and destination names, the exact leave-by time and Nigeria's 112 emergency number, and fit SMS length (GSM-7 vs UCS-2 segments are counted; Yoruba and Igbo tone marks need UCS-2). A message that fails is withheld, never sent wrong.
+4. **Fallback**: fixed English and Pidgin templates if Gemini is unavailable.
+5. **Human in the loop**: alerts are drafts held for approval, and machine translations should be checked by a native speaker before a real broadcast.
+
 ## Architecture
 - `lib/firms.ts` — NASA FIRMS client. Queries 4 satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS) in parallel; a failed feed is reported but does not fail the request.
 - `app/api/fires` — API route with input validation and a 10-minute cache (FIRMS limit: 5000 transactions / 10 min).
 - `lib/sentinel.ts`, `lib/brief.ts`, `lib/places.ts` — Sentinel agent, Gemini briefing with fallback, watched settlements.
-- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Evacuation → Gemini briefing (which ranks fires by who is in their path and names the escape route).
+- `lib/gemini.ts` — shared Gemini client: fast fallback to a lighter model, retries only on overload.
+- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Evacuation → (Gemini briefing ∥ Herald alerts). The briefing ranks fires by who is in their path and names the escape route.
 - `app/api/run` — runs the full chain for a region (10-minute cache, `fresh=1` to force a new run). `app/api/sentinel` runs Sentinel alone.
 - `app/page.tsx` — MapLibre map with fire events coloured by threat, ignored flares in grey, the agent's step-by-step log and the briefing.
 
