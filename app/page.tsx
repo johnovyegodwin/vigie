@@ -4,6 +4,7 @@ import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
 import type { FireEvent, LogEntry, PersistentSource, ThreatLevel } from "@/lib/sentinel";
 import type { RunResult } from "@/lib/pipeline";
 import type { Forecast } from "@/lib/forecaster";
+import { DEMO_DAYS } from "@/lib/demo";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 type Region = "abuja" | "nigeria" | "westafrica";
@@ -45,8 +46,8 @@ function persistentGeo(src: PersistentSource[]): GeoJSON.FeatureCollection {
     features: src.map((s) => ({ type: "Feature", geometry: { type: "Point", coordinates: [s.lon, s.lat] }, properties: s })),
   };
 }
-const ago = (ts: number) => {
-  const h = (Date.now() - ts) / 3600_000;
+const ago = (ts: number, ref = Date.now()) => {
+  const h = (ref - ts) / 3600_000;
   return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : `${Math.round(h)} h ago`;
 };
 
@@ -59,6 +60,8 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [replay, setReplay] = useState<string>("");
+  const replayRef = useRef("");
 
   function paint() {
     const map = mapRef.current, r = reportRef.current;
@@ -68,13 +71,13 @@ export default function Home() {
     (map.getSource("zones") as GeoJSONSource).setData(zonesGeo(r.forecasts));
   }
 
-  async function run(r: Region = region, fresh = false) {
+  async function run(r: Region = region, fresh = false, day: string = replayRef.current) {
     setLoading(true);
     setError("");
-    setVisibleLog([{ agent: "Sentinel", step: "Scan", detail: `Querying 4 NASA satellites over ${VIEWS[r].label}…` }]);
+    setVisibleLog([{ agent: "Sentinel", step: "Scan", detail: day ? `Loading the NASA satellite archive for ${day} over ${VIEWS[r].label}…` : `Querying 4 NASA satellites over ${VIEWS[r].label}…` }]);
     setSelected(null);
     try {
-      const res = await fetch(`/api/run?region=${r}${fresh ? "&fresh=1" : ""}`);
+      const res = await fetch(`/api/run?region=${r}${day ? `&replay=${day}` : ""}${fresh ? "&fresh=1" : ""}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Agent run failed");
       reportRef.current = json;
@@ -90,7 +93,10 @@ export default function Home() {
   }
 
   useEffect(() => {
-    run("abuja"); // start fetching straight away, in parallel with the map
+    // A shared link like ?replay=2026-01-12 opens straight into that replay.
+    const q = new URLSearchParams(window.location.search).get("replay") ?? "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(q)) { replayRef.current = q; setReplay(q); }
+    run("abuja", false, replayRef.current); // start fetching straight away, in parallel with the map
     const map = new maplibregl.Map({ container: "map", style: STYLE, center: VIEWS.abuja.center, zoom: VIEWS.abuja.zoom });
     map.addControl(new maplibregl.NavigationControl(), "bottom-right");
     map.on("load", () => {
@@ -154,6 +160,16 @@ export default function Home() {
     run(r);
   }
 
+  function changeReplay(day: string) {
+    replayRef.current = day;
+    setReplay(day);
+    const url = new URL(window.location.href);
+    if (day) url.searchParams.set("replay", day); else url.searchParams.delete("replay");
+    window.history.replaceState(null, "", url);
+    mapRef.current?.flyTo({ center: VIEWS[region].center, zoom: VIEWS[region].zoom, duration: 1200 });
+    run(region, false, day);
+  }
+
   function focus(e: FireEvent) {
     setSelected(e.id);
     mapRef.current?.flyTo({ center: [e.lon, e.lat], zoom: 11, duration: 1400 });
@@ -175,8 +191,32 @@ export default function Home() {
             <option value="nigeria">Nigeria</option>
             <option value="westafrica">West Africa</option>
           </select>
-          <button onClick={() => run(region, true)} disabled={loading}>{loading ? "Scanning…" : "Run Sentinel"}</button>
+          <button onClick={() => run(region, true)} disabled={loading}>{loading ? "Scanning…" : "Run agents"}</button>
         </div>
+        <div className="row mode">
+          <button className={!replay ? "on" : ""} onClick={() => changeReplay("")} disabled={loading}>● Live</button>
+          <input
+            type="date"
+            aria-label="Replay a real past day"
+            value={replay}
+            min="2012-01-25"
+            max={new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)}
+            onChange={(e) => e.target.value && changeReplay(e.target.value)}
+            disabled={loading}
+          />
+        </div>
+        {DEMO_DAYS.length > 0 && (
+          <div className="demo">
+            {DEMO_DAYS.map((d) => (
+              <button key={d.date} className={replay === d.date ? "on" : ""} onClick={() => changeReplay(d.date)} disabled={loading}>▶ {d.label}</button>
+            ))}
+          </div>
+        )}
+        {report?.replay && (
+          <div className="replay-banner">
+            REPLAY · real data recorded {new Date(report.replay.at).toUTCString().slice(5, 22)} UTC
+          </div>
+        )}
 
         {report && (
           <div className="stats">
@@ -237,7 +277,7 @@ export default function Home() {
           <div className="kv"><span>Satellites</span><b>{sel.satellites.length}</b></div>
           <div className="kv"><span>Fire power</span><b>{sel.totalFrp} MW</b></div>
           <div className="kv"><span>Size</span><b>~{sel.radiusKm} km radius</b></div>
-          <div className="kv"><span>Last seen</span><b>{ago(sel.lastSeen)}</b></div>
+          <div className="kv"><span>Last seen</span><b>{ago(sel.lastSeen, report?.replay?.at ?? Date.now())}{report?.replay ? " (at the time)" : ""}</b></div>
           <div className="label" style={{ marginTop: 10 }}>Why Sentinel flagged it</div>
           <ul>{sel.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
           {fc && (
