@@ -2,13 +2,13 @@
 
 VIGIE watches satellite data for wildfires and, when one starts, a team of AI agents runs the first hour of the response: spread forecast, safe evacuation routes, shelters and multilingual alerts — with a human approving the plan.
 
-**Status:** Sentinel agent live over Abuja (FCT), Nigeria and West Africa.
+**Status:** Sentinel and Forecaster agents live over Abuja (FCT), Nigeria and West Africa.
 
 ## Agents
 | Agent | Job | Status |
 |---|---|---|
 | **Sentinel** | Turns thousands of raw satellite hotspots into a short list of real fire events, rejects gas flares, scores confidence and threat, writes a briefing | ✅ live |
-| Forecaster | Projects fire spread from wind and terrain | next |
+| **Forecaster** | Pulls live wind and humidity for every threatening fire, projects 1/3/6 h spread zones and lists the settlements in the path with an ETA | ✅ live |
 | Evacuation | Plans safe routes away from the projected fire | planned |
 | Logistics | Matches people to shelters and hospitals | planned |
 | Herald | Writes alerts in English, Hausa, Yoruba, Igbo and Pidgin | planned |
@@ -21,11 +21,21 @@ VIGIE watches satellite data for wildfires and, when one starts, a team of AI ag
 4. **Assess** each event: confidence 0–100 from detection count, number of independent satellites, fire radiative power, NASA confidence flags and burn duration; threat level from distance to the nearest watched settlement (high ≤ 10 km, elevated ≤ 30 km).
 5. **Brief**: Gemini writes a short situation briefing from the scored events. Event ids it returns are checked against the real data, and if Gemini fails, a rule-based briefing is used so the system never stops.
 
+### How Forecaster works (`lib/forecaster.ts`, `lib/weather.ts`)
+1. **Weather**: one Open-Meteo request returns hourly 10 m wind, humidity and temperature for every high/elevated fire for the next 6 h.
+2. **Rate of spread**: McArthur Mk5 Grassland Fire Danger Index (Noble, Bary & Gill, 1980) with 90 % curing for dry-season savanna: `GFDI = 2·exp(−23.6 + 5.01 ln C + 0.0281 T − 0.226 √RH + 0.633 √V)`, `ROS = 0.13·GFDI km/h`, computed hour by hour as the wind changes.
+3. **Shape**: a wind-driven ellipse from the ignition point, length-to-breadth ratio from Anderson (1983).
+4. **Exposure**: settlements inside a zone, or within 35° of the spread direction, get an estimated time of arrival.
+5. **Honest limits**: it assumes continuous dry grass on flat ground and ignores roads, rivers and firebreaks, so it is a worst-case planning envelope, not an exact perimeter. The interface says so.
+
+If the weather service is down, the run continues without forecasts and logs why.
+
 ## Architecture
 - `lib/firms.ts` — NASA FIRMS client. Queries 4 satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS) in parallel; a failed feed is reported but does not fail the request.
 - `app/api/fires` — API route with input validation and a 10-minute cache (FIRMS limit: 5000 transactions / 10 min).
 - `lib/sentinel.ts`, `lib/brief.ts`, `lib/places.ts` — Sentinel agent, Gemini briefing with fallback, watched settlements.
-- `app/api/sentinel` — runs Sentinel for a region (10-minute cache, `fresh=1` to force a new run).
+- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Gemini briefing (which now ranks fires by who is in their path).
+- `app/api/run` — runs the full chain for a region (10-minute cache, `fresh=1` to force a new run). `app/api/sentinel` runs Sentinel alone.
 - `app/page.tsx` — MapLibre map with fire events coloured by threat, ignored flares in grey, the agent's step-by-step log and the briefing.
 
 ## Run
@@ -37,11 +47,13 @@ Tests: `npm test`
 
 ## API
 `GET /api/fires?region=abuja|nigeria|westafrica|world&days=1-5&date=YYYY-MM-DD`
+`GET /api/run?region=abuja|nigeria|westafrica[&fresh=1]`
 `GET /api/sentinel?region=abuja|nigeria|westafrica[&fresh=1]`
 `GET /api/health`
 
 ## Credits
 - Fire data: NASA FIRMS (LANCE)
 - Basemap: CARTO Dark Matter, © OpenStreetMap contributors
+- Weather: Open-Meteo
 - Briefings: Google Gemini API
 - Built with Next.js and MapLibre GL JS
