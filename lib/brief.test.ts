@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { geminiBriefing } from "./brief.ts";
+import { geminiBriefing, rulesBriefing } from "./brief.ts";
+import { forecastEvent } from "./forecaster.ts";
 import { runSentinel } from "./sentinel.ts";
 import type { Fire } from "./firms.ts";
 
@@ -47,4 +48,18 @@ test("bad request is not retried", async () => {
   const fake = (async () => { calls++; return new Response("{}", { status: 400 }); }) as typeof fetch;
   await geminiBriefing(report, "Abuja", { apiKey: "k", fetcher: fake, retryDelayMs: 1 });
   assert.equal(calls, 2); // one try per model, no retries
+});
+
+test("rule-based briefing puts the fire heading for a town first", () => {
+  const wx = { time: Array(6).fill(""), windKmh: Array(6).fill(25), windFromDeg: Array(6).fill(270), rh: Array(6).fill(10), tempC: Array(6).fill(35) };
+  const west = runSentinel([{ ...f, lat: 9.1561, lon: 7.29 }, { ...f, lat: 9.157, lon: 7.291, source: "MODIS_NRT" }]);
+  const fc = forecastEvent(west.events[0], wx);
+  const b = rulesBriefing(west, "Abuja", [fc]);
+  assert.match(b.headline, /could reach Kubwa/);
+  assert.match(b.priorities[0].action, /Warn Kubwa/);
+});
+
+test("rule-based briefing grammar for single counts", () => {
+  const b = rulesBriefing(report, "Abuja");
+  assert.doesNotMatch(b.assessment, /\b1 detections\b|\b1 fire events\b/);
 });
