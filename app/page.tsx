@@ -5,6 +5,7 @@ import type { FireEvent, LogEntry, PersistentSource, ThreatLevel } from "@/lib/s
 import type { RunResult } from "@/lib/pipeline";
 import type { Forecast } from "@/lib/forecaster";
 import { DEMO_DAYS } from "@/lib/demo";
+import type { EvacRoute } from "@/lib/evacuation";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 type Region = "abuja" | "nigeria" | "westafrica";
@@ -40,6 +41,16 @@ function zonesGeo(forecasts: Forecast[]): GeoJSON.FeatureCollection {
     ),
   };
 }
+function routesGeo(routes: EvacRoute[]): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: routes.flatMap((r) => [
+      { type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: r.geometry }, properties: { town: r.town, status: r.status } },
+      { type: "Feature" as const, geometry: { type: "Point" as const, coordinates: r.geometry[r.geometry.length - 1] }, properties: { label: `Safe: ${r.destination}`, status: r.status } },
+    ]),
+  };
+}
+const ROUTE_COLOR = { clear: "#30d158", caution: "#ffd60a", unsafe: "#ff3b30" };
 function persistentGeo(src: PersistentSource[]): GeoJSON.FeatureCollection {
   return {
     type: "FeatureCollection",
@@ -69,6 +80,7 @@ export default function Home() {
     (map.getSource("events") as GeoJSONSource).setData(eventsGeo(r.events));
     (map.getSource("persistent") as GeoJSONSource).setData(persistentGeo(r.persistentSources));
     (map.getSource("zones") as GeoJSONSource).setData(zonesGeo(r.forecasts));
+    (map.getSource("routes") as GeoJSONSource).setData(routesGeo(r.evacuation?.routes ?? []));
   }
 
   async function run(r: Region = region, fresh = false, day: string = replayRef.current) {
@@ -103,6 +115,7 @@ export default function Home() {
       map.addSource("persistent", { type: "geojson", data: persistentGeo([]) });
       map.addSource("events", { type: "geojson", data: eventsGeo([]) });
       map.addSource("zones", { type: "geojson", data: zonesGeo([]) });
+      map.addSource("routes", { type: "geojson", data: routesGeo([]) });
       // Forecaster danger zones: 6 h faint, 1 h strongest.
       map.addLayer({
         id: "zones-fill", type: "fill", source: "zones",
@@ -117,6 +130,26 @@ export default function Home() {
         paint: { "circle-radius": 4, "circle-color": "#8e8e93", "circle-opacity": 0.7, "circle-stroke-width": 1, "circle-stroke-color": "#48484a" },
       });
       const color: maplibregl.ExpressionSpecification = ["match", ["get", "threat"], "high", THREAT_COLOR.high, "elevated", THREAT_COLOR.elevated, THREAT_COLOR.low];
+      // Evacuation routes: dark casing under a bright line, green = clear of all danger zones.
+      map.addLayer({
+        id: "routes-casing", type: "line", source: "routes", filter: ["==", ["geometry-type"], "LineString"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#000", "line-width": 7, "line-opacity": 0.6 },
+      });
+      map.addLayer({
+        id: "routes-line", type: "line", source: "routes", filter: ["==", ["geometry-type"], "LineString"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["match", ["get", "status"], "clear", ROUTE_COLOR.clear, "caution", ROUTE_COLOR.caution, ROUTE_COLOR.unsafe], "line-width": 3.5 },
+      });
+      map.addLayer({
+        id: "routes-dest", type: "circle", source: "routes", filter: ["==", ["geometry-type"], "Point"],
+        paint: { "circle-radius": 6, "circle-color": "#30d158", "circle-stroke-width": 2, "circle-stroke-color": "#04140a" },
+      });
+      map.addLayer({
+        id: "routes-label", type: "symbol", source: "routes", filter: ["==", ["geometry-type"], "Point"],
+        layout: { "text-field": ["get", "label"], "text-size": 12, "text-offset": [0, 1.3], "text-font": ["Montserrat Medium"] },
+        paint: { "text-color": "#30d158", "text-halo-color": "#000", "text-halo-width": 1.5 },
+      });
       map.addLayer({
         id: "events-glow", type: "circle", source: "events",
         paint: {
@@ -168,6 +201,12 @@ export default function Home() {
     window.history.replaceState(null, "", url);
     mapRef.current?.flyTo({ center: VIEWS[region].center, zoom: VIEWS[region].zoom, duration: 1200 });
     run(region, false, day);
+  }
+
+  function showRoute(r: EvacRoute) {
+    const lons = r.geometry.map((c) => c[0]), lats = r.geometry.map((c) => c[1]);
+    mapRef.current?.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: { top: 60, bottom: 60, left: 420, right: 360 }, duration: 1400 });
+    setSelected(r.fireId);
   }
 
   function focus(e: FireEvent) {
@@ -244,6 +283,27 @@ export default function Home() {
           </section>
         )}
 
+        {report && report.evacuation && (report.evacuation.routes.length > 0 || report.evacuation.townsWithoutRoute.length > 0) && (
+          <section>
+            <div className="label">Evacuation plans</div>
+            {report.evacuation.routes.map((r) => (
+              <button key={r.town} className="route" onClick={() => showRoute(r)}>
+                <i style={{ background: ROUTE_COLOR[r.status] }} />
+                <span>
+                  <b>{r.town} → {r.destination}</b>
+                  <small>
+                    {r.distanceKm} km · ~{r.durationMin} min · {r.status === "clear" ? "clear of the fire" : "passes the outer 6 h zone"}
+                    {r.leaveWithinHours !== null ? ` · leave within ${Math.max(0, r.leaveWithinHours)} h` : ""}
+                  </small>
+                </span>
+              </button>
+            ))}
+            {report.evacuation.townsWithoutRoute.map((t) => (
+              <div key={t} className="note err">No safe road route found for {t}: needs a human decision.</div>
+            ))}
+          </section>
+        )}
+
         <section className="log">
           <div className="label">Agent activity</div>
           {visibleLog.map((l, i) => (
@@ -296,6 +356,13 @@ export default function Home() {
                   <li key={a.name}><b>{a.name}</b> · {a.distanceKm} km{a.etaHours !== null ? ` · could be reached in ~${a.etaHours} h` : ""}{a.inZoneHours !== null ? ` · inside ${a.inZoneHours} h zone` : ""}</li>
                 ))}</ul>
               ) : <p>None of the watched settlements is downwind.</p>}
+              {report?.evacuation?.routes.filter((r) => r.fireId === fc.eventId).map((r) => (
+                <div key={r.town} className="evac">
+                  <b>Evacuate {r.town} → {r.destination}</b>
+                  <span>{r.distanceKm} km by road · ~{r.durationMin} min · {r.status === "clear" ? "clear of all danger zones" : `${r.exposureKm.h6} km through the outer 6 h zone`}</span>
+                  {r.leaveWithinHours !== null && <span>Leave within <b>{Math.max(0, r.leaveWithinHours)} h</b> (1 h safety margin)</span>}
+                </div>
+              ))}
               <p className="fine">Worst-case envelope from live wind and humidity (McArthur grassland model). Assumes continuous dry grass; roads, rivers and firebreaks can stop it sooner.</p>
             </>
           )}
