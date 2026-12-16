@@ -24,7 +24,8 @@ export async function GET(req: NextRequest) {
   const cacheKey = `${region}|${replay ?? "live"}`;
   const hit = cache.get(cacheKey);
   // A replayed day never changes, so it can be cached much longer.
-  const ttl = replay ? 6 * 3600_000 : CACHE_MS;
+  // If Gemini was down and the rule-based briefing was used, give Gemini another chance soon.
+  const ttl = hit?.data.briefing.source === "rules" ? 60_000 : replay ? 6 * 3600_000 : CACHE_MS;
   if (!fresh && hit && Date.now() - hit.at < ttl) return NextResponse.json(hit.data);
   try {
     const data = await runVigie(region, key, { replayDate: replay });
