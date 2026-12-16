@@ -13,11 +13,22 @@ export async function GET(req: NextRequest) {
   const region = req.nextUrl.searchParams.get("region") ?? "abuja";
   if (!REGION_LABELS[region]) return NextResponse.json({ error: `Unknown region. Use: ${Object.keys(REGION_LABELS).join(", ")}` }, { status: 400 });
   const fresh = req.nextUrl.searchParams.get("fresh") === "1";
-  const hit = cache.get(region);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return NextResponse.json(hit.data);
+  const replay = req.nextUrl.searchParams.get("replay") ?? undefined;
+  if (replay) {
+    const t = Date.parse(`${replay}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(replay) || !Number.isFinite(t)) return NextResponse.json({ error: "replay must be YYYY-MM-DD" }, { status: 400 });
+    if (t < Date.parse("2012-01-25") || t > Date.now() - 2 * 86_400_000) {
+      return NextResponse.json({ error: "replay date must be between 2012-01-25 and two days ago" }, { status: 400 });
+    }
+  }
+  const cacheKey = `${region}|${replay ?? "live"}`;
+  const hit = cache.get(cacheKey);
+  // A replayed day never changes, so it can be cached much longer.
+  const ttl = replay ? 6 * 3600_000 : CACHE_MS;
+  if (!fresh && hit && Date.now() - hit.at < ttl) return NextResponse.json(hit.data);
   try {
-    const data = await runVigie(region, key);
-    cache.set(region, { at: Date.now(), data });
+    const data = await runVigie(region, key, { replayDate: replay });
+    cache.set(cacheKey, { at: Date.now(), data });
     return NextResponse.json(data);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
