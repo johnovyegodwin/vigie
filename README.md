@@ -41,8 +41,8 @@ If the weather service is down, the run continues without forecasts and logs why
 1. **Who**: every town the Forecaster puts in a fire's path, most urgent first (up to 4).
 2. **Where to**: safe destination towns that are outside every danger zone, not threatened themselves, and **crosswind**: never toward the fire and never straight down its path, because running ahead of a wind-driven fire keeps people inside its spread zone.
 3. **How**: real driving routes on OpenStreetMap roads from the OSRM router, with alternatives.
-4. **Check**: each route is measured against the 1/3/6 h zones. Routes through the 1 h or 3 h zone are rejected; the safest remaining route wins, then the fastest.
-5. **When**: leave-by time = fire arrival − travel time − 1 h safety margin.
+4. **Check (time-aware)**: for every stretch of road, the agent compares when the car would pass it (leaving now) with the earliest time the fire could be there: a point in the 3 h zone but outside the 1 h zone cannot burn before ~1 h, so it may be driven through early but not late (30 min margin). Roads through the 1 h zone are always rejected. Clear routes win, then those with the most spare time, then the fastest.
+5. **When**: leave-by time = the earlier of (fire arrival at the town − travel time − 1 h) and the time the route itself stays passable.
 6. If no safe route exists (or the router is down, or the 20 s routing budget runs out), the town is flagged for a human decision instead of guessing.
 
 ## Architecture
