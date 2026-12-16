@@ -2,6 +2,7 @@
 // a short briefing for the duty officer. If Gemini is unavailable, a rule-based
 // briefing is used instead, so the system never stops working.
 import type { FireEvent, SentinelReport } from "./sentinel.ts";
+import type { Forecast } from "./forecaster.ts";
 
 export type Briefing = {
   headline: string;
@@ -43,7 +44,11 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string): Briefing 
   };
 }
 
-export async function geminiBriefing(r: SentinelReport, regionLabel: string, opts: { apiKey?: string; model?: string; fetcher?: typeof fetch } = {}): Promise<Briefing> {
+export async function geminiBriefing(
+  r: SentinelReport,
+  regionLabel: string,
+  opts: { apiKey?: string; model?: string; fetcher?: typeof fetch; forecasts?: Forecast[] } = {},
+): Promise<Briefing> {
   const apiKey = opts.apiKey ?? process.env.GEMINI_API_KEY;
   const fallback = rulesBriefing(r, regionLabel);
   if (!apiKey) return { ...fallback, note: "GEMINI_API_KEY not set: rule-based briefing" };
@@ -51,17 +56,28 @@ export async function geminiBriefing(r: SentinelReport, regionLabel: string, opt
   const doFetch = opts.fetcher ?? fetch;
 
   const events = r.events.slice(0, 12).map(fmtEvent);
+  const forecasts = (opts.forecasts ?? []).map((f) => ({
+    eventId: f.eventId,
+    fireDanger: f.danger,
+    windKmh: f.weatherNow.windKmh,
+    windFrom: f.weatherNow.windFrom,
+    humidityPct: f.weatherNow.rh,
+    spreadsToward: f.spreadToward,
+    worstCaseSpreadKm6h: f.zones[f.zones.length - 1]?.headKm,
+    settlementsInPath: f.atRisk.slice(0, 3).map((a) => ({ name: a.name, etaHours: a.etaHours, insideZoneWithinHours: a.inZoneHours })),
+  }));
   const prompt = `You are SENTINEL, the fire-watch agent of VIGIE, an emergency command system for ${regionLabel}.
 It is dry season (Harmattan): many fires are agricultural or bush burning, but fires near settlements can still threaten lives and property.
 Below are fire events detected by NASA satellites in the last 24 hours, already scored by deterministic rules.
 Persistent heat sources (gas flares, industry) have already been removed: ${r.rejectedAsPersistent} detections at ${r.persistentSources.length} sites.
 Counts: ${JSON.stringify(r.counts)}. Total events: ${r.events.length}.
 Top events (JSON): ${JSON.stringify(events)}
+Spread forecasts from the FORECASTER agent (live wind and humidity, worst-case grassland model) (JSON): ${JSON.stringify(forecasts)}
 
 Write a briefing for the duty officer. Use ONLY the data above; do not invent places, numbers, casualties or causes.
 Reply with JSON only, in this exact shape:
 {"headline": "max 14 words", "assessment": "2-3 sentences", "priorities": [{"eventId": "id from the data", "action": "one short concrete next step"}]}
-Give at most 3 priorities, ordered by urgency. If nothing threatens people, say so.`;
+Give at most 3 priorities, ordered by urgency: a fire whose forecast puts a settlement in its path within a few hours outranks a nearby fire that is spreading away. If nothing threatens people, say so.`;
 
   try {
     const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
