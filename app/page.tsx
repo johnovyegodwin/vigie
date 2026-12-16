@@ -7,6 +7,7 @@ import type { Forecast } from "@/lib/forecaster";
 import { DEMO_DAYS } from "@/lib/demo";
 import type { EvacRoute } from "@/lib/evacuation";
 import { LANGS, type Lang } from "@/lib/herald";
+import type { DispatchResult } from "@/lib/dispatch";
 
 const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 type Region = "abuja" | "nigeria" | "westafrica";
@@ -74,6 +75,11 @@ export default function Home() {
   const [selected, setSelected] = useState<string | null>(null);
   const [replay, setReplay] = useState<string>("");
   const [lang, setLang] = useState<Lang>("en");
+  const [approver, setApprover] = useState("");
+  const [dispatching, setDispatching] = useState(false);
+  const [dispatched, setDispatched] = useState<DispatchResult | null>(null);
+  const [dispatchError, setDispatchError] = useState("");
+  const [smsStatus, setSmsStatus] = useState<{ provider: string; demoPhone: string | null } | null>(null);
   const replayRef = useRef("");
 
   function paint() {
@@ -90,6 +96,8 @@ export default function Home() {
     setError("");
     setVisibleLog([{ agent: "Sentinel", step: "Scan", detail: day ? `Loading the NASA satellite archive for ${day} over ${VIEWS[r].label}…` : `Querying 4 NASA satellites over ${VIEWS[r].label}…` }]);
     setSelected(null);
+    setDispatched(null);
+    setDispatchError("");
     try {
       const res = await fetch(`/api/run?region=${r}${day ? `&replay=${day}` : ""}${fresh ? "&fresh=1" : ""}`);
       const json = await res.json();
@@ -111,6 +119,7 @@ export default function Home() {
     const q = new URLSearchParams(window.location.search).get("replay") ?? "";
     if (/^\d{4}-\d{2}-\d{2}$/.test(q)) { replayRef.current = q; setReplay(q); }
     run("abuja", false, replayRef.current); // start fetching straight away, in parallel with the map
+    fetch("/api/dispatch").then((r) => r.json()).then(setSmsStatus).catch(() => setSmsStatus(null));
     const map = new maplibregl.Map({ container: "map", style: STYLE, center: VIEWS.abuja.center, zoom: VIEWS.abuja.zoom });
     map.addControl(new maplibregl.NavigationControl(), "bottom-right");
     map.on("load", () => {
@@ -211,6 +220,33 @@ export default function Home() {
     setSelected(r.fireId);
   }
 
+  async function approve() {
+    if (!report) return;
+    setDispatching(true);
+    setDispatchError("");
+    try {
+      // Most urgent town first; each town's alert in the language selected in the Herald panel (English if missing).
+      const alerts = report.plan.actions.flatMap((a) => {
+        const al = report.herald.alerts.find((h) => h.town === a.town);
+        const m = al?.messages[lang] ?? al?.messages.en;
+        return m ? [{ town: a.town, lang: al?.messages[lang] ? lang : ("en" as Lang), text: m.text }] : [];
+      }).slice(0, 4);
+      if (!alerts.length) throw new Error("No checked alert to send");
+      const res = await fetch("/api/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approver, alerts, replay: report.replay?.date }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Dispatch failed");
+      setDispatched(json);
+    } catch (e) {
+      setDispatchError((e as Error).message);
+    } finally {
+      setDispatching(false);
+    }
+  }
+
   function focus(e: FireEvent) {
     setSelected(e.id);
     mapRef.current?.flyTo({ center: [e.lon, e.lat], zoom: 11, duration: 1400 });
@@ -282,6 +318,48 @@ export default function Home() {
                 </button>
               );
             })}
+          </section>
+        )}
+
+        {report?.plan && report.plan.status === "awaiting-approval" && (
+          <section className="command">
+            <div className="label">
+              Commander · action plan{" "}
+              {dispatched ? <span className="badge ok">APPROVED</span> : <span className="badge wait">AWAITING APPROVAL</span>}
+            </div>
+            <p>{report.plan.summary}</p>
+            {report.plan.actions.map((a) => (
+              <div key={a.id} className="action">
+                <div className="sms-head"><b>{a.town}</b><span className={a.kind === "evacuate" ? "evacuate" : "prepare"}>{a.kind.toUpperCase()}</span></div>
+                <ol>{a.steps.map((st) => <li key={st}>{st}</li>)}</ol>
+              </div>
+            ))}
+            {report.plan.conflicts.length > 0 && (
+              <ul className="conflicts">{report.plan.conflicts.map((c) => <li key={c.detail}>⚠ {c.detail}</li>)}</ul>
+            )}
+            {!dispatched ? (
+              <div className="approve">
+                <input placeholder="Your name (duty officer)" value={approver} onChange={(e) => setApprover(e.target.value)} maxLength={40} />
+                <button onClick={approve} disabled={dispatching || approver.trim().length < 2}>
+                  {dispatching ? "Sending…" : `Approve plan & send alerts (${LANGS[lang]})`}
+                </button>
+                <small>
+                  {smsStatus?.provider && smsStatus.provider !== "none"
+                    ? `The most urgent alert goes by SMS to the registered demo phone ${smsStatus.demoPhone ?? ""}, labelled as a demo; other towns are logged as cell broadcasts.`
+                    : "Dry run: no SMS provider connected yet, so approval is recorded but nothing is sent."}
+                </small>
+              </div>
+            ) : (
+              <div className="dispatch">
+                <b>Approved by {dispatched.approvedBy} at {new Date(dispatched.approvedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</b>
+                {dispatched.entries.map((e, i) => (
+                  <div key={i} className={`entry ${e.status.replace(" ", "-")}`}>
+                    <span>{e.status.toUpperCase()}</span> {e.town} · {LANGS[e.lang]} · {e.channel}<small>{e.detail}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+            {dispatchError && <div className="note err">{dispatchError}</div>}
           </section>
         )}
 
