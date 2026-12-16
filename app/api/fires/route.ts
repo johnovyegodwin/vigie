@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   if (!key) return NextResponse.json({ error: "FIRMS_MAP_KEY is not set" }, { status: 500 });
 
   const sp = req.nextUrl.searchParams;
-  const region = sp.get("region") ?? "provence";
+  const region = sp.get("region") ?? "abuja";
   const days = Math.min(5, Math.max(1, Number(sp.get("days") ?? 1) || 1));
   const date = sp.get("date") ?? undefined;
   if (!REGIONS[region]) return NextResponse.json({ error: `Unknown region: ${region}` }, { status: 400 });
