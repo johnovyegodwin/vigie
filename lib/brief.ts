@@ -54,7 +54,7 @@ export function rulesBriefing(r: SentinelReport, regionLabel: string, forecasts:
         return {
           eventId: x.e.id,
           action: route
-            ? `Evacuate ${x.hit.name} to ${route.destination} (${route.distanceKm} km, ~${route.durationMin} min${route.status === "clear" ? ", clear of the fire" : ", passes the outer zone"})` +
+            ? `Evacuate ${x.hit.name} to ${route.destination} (${route.distanceKm} km, ~${route.durationMin} min${route.status === "clear" ? ", clear of the fire" : ", crosses a danger zone ahead of the fire"})` +
               (route.leaveWithinHours !== null ? `; leave within ${Math.max(0, route.leaveWithinHours)} h` : "")
             : `Warn ${x.hit.name} (reach ${when(x.hit)}) and send a team to confirm`,
         };

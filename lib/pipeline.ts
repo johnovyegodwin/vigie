@@ -83,7 +83,7 @@ export async function runVigie(region: string, firmsKey: string, opts: { replayD
       report.log.push({
         agent: "Evacuation", step: "Route",
         detail: `checked real road routes (OpenStreetMap) out of ${routes.length + townsWithoutRoute.length} threatened town${routes.length + townsWithoutRoute.length > 1 ? "s" : ""}; ` +
-          `${clear} fully clear of the danger zones, ${routes.length - clear} passing only the outer 6 h zone`,
+          `${clear} fully clear of the danger zones, ${routes.length - clear} crossing a zone only before the fire can reach it`,
       });
       const r0 = routes[0];
       report.log.push({

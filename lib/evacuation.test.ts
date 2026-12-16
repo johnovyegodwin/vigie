@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chooseDestinations, exposure, statusOf, planEvacuation, type RouteFetcher } from "./evacuation.ts";
+import { chooseDestinations, exposure, statusOf, assessRoute, planEvacuation, type RouteFetcher } from "./evacuation.ts";
 import { forecastEvent } from "./forecaster.ts";
 import { PLACES } from "./places.ts";
 import type { FireEvent } from "./sentinel.ts";
@@ -34,6 +34,25 @@ test("exposure counts km inside zones", () => {
   assert.equal(statusOf({ h1: 0, h3: 0, h6: 0 }), "clear");
   assert.equal(statusOf({ h1: 0, h3: 0, h6: 3 }), "caution");
   assert.equal(statusOf({ h1: 1, h3: 0, h6: 0 }), "unsafe");
+});
+
+test("a road through the outer ring is safe early, unsafe late", () => {
+  // A 6 h-only stretch: the fire cannot be there before 3 h.
+  const z6 = fc.zones[2].polygon;
+  // Find a point inside the 6 h zone but outside the 3 h zone.
+  const tip = z6.reduce((best, p) => (p[0] > best[0] ? p : best), z6[0]);
+  const inner = [tip[0] - 0.003, tip[1]] as [number, number];
+  const line: [number, number][] = [[inner[0] - 0.0001, inner[1]], [inner[0] + 0.0001, inner[1]]];
+  const early = assessRoute(line, fc.zones, 0.2);
+  const late = assessRoute(line, fc.zones, 8); // passes at ~4 h, after the fire could arrive (3 h)
+  assert.equal(early.status, "caution");
+  assert.ok((early.slackHours ?? 0) > 0);
+  assert.equal(late.status, "unsafe");
+});
+
+test("a road through the 1 h zone is never safe", () => {
+  const line: [number, number][] = [[7.289, 9.1561], [7.291, 9.1561]];
+  assert.equal(assessRoute(line, fc.zones, 0.01).status, "unsafe");
 });
 
 test("planner keeps the route that avoids the fire, not the faster one through it", async () => {
