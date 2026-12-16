@@ -2,7 +2,7 @@
 
 VIGIE watches satellite data for wildfires and, when one starts, a team of AI agents runs the first hour of the response: spread forecast, safe evacuation routes, shelters and multilingual alerts — with a human approving the plan.
 
-**Status:** Sentinel and Forecaster agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
+**Status:** Sentinel, Forecaster and Evacuation agents live over Abuja (FCT), Nigeria and West Africa, in live mode or replaying any real past day.
 
 ## Replay mode
 Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
@@ -16,7 +16,7 @@ Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents
 |---|---|---|
 | **Sentinel** | Turns thousands of raw satellite hotspots into a short list of real fire events, rejects gas flares, scores confidence and threat, writes a briefing | ✅ live |
 | **Forecaster** | Pulls live wind and humidity for every threatening fire, projects 1/3/6 h spread zones and lists the settlements in the path with an ETA | ✅ live |
-| Evacuation | Plans safe routes away from the projected fire | planned |
+| **Evacuation** | Finds real road routes out of every town in a fire's path, checks them against the danger zones and says when people must leave | ✅ live |
 | Logistics | Matches people to shelters and hospitals | planned |
 | Herald | Writes alerts in English, Hausa, Yoruba, Igbo and Pidgin | planned |
 | Commander | Resolves conflicts and produces one plan for human approval | planned |
@@ -37,11 +37,19 @@ Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents
 
 If the weather service is down, the run continues without forecasts and logs why.
 
+### How Evacuation works (`lib/evacuation.ts`)
+1. **Who**: every town the Forecaster puts in a fire's path, most urgent first (up to 4).
+2. **Where to**: safe destination towns that are outside every danger zone, not threatened themselves, and **crosswind**: never toward the fire and never straight down its path, because running ahead of a wind-driven fire keeps people inside its spread zone.
+3. **How**: real driving routes on OpenStreetMap roads from the OSRM router, with alternatives.
+4. **Check**: each route is measured against the 1/3/6 h zones. Routes through the 1 h or 3 h zone are rejected; the safest remaining route wins, then the fastest.
+5. **When**: leave-by time = fire arrival − travel time − 1 h safety margin.
+6. If no safe route exists (or the router is down, or the 20 s routing budget runs out), the town is flagged for a human decision instead of guessing.
+
 ## Architecture
 - `lib/firms.ts` — NASA FIRMS client. Queries 4 satellites (VIIRS SNPP, NOAA-20, NOAA-21, MODIS) in parallel; a failed feed is reported but does not fail the request.
 - `app/api/fires` — API route with input validation and a 10-minute cache (FIRMS limit: 5000 transactions / 10 min).
 - `lib/sentinel.ts`, `lib/brief.ts`, `lib/places.ts` — Sentinel agent, Gemini briefing with fallback, watched settlements.
-- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Gemini briefing (which now ranks fires by who is in their path).
+- `lib/pipeline.ts` — the agent chain: Sentinel → Forecaster → Evacuation → Gemini briefing (which ranks fires by who is in their path and names the escape route).
 - `app/api/run` — runs the full chain for a region (10-minute cache, `fresh=1` to force a new run). `app/api/sentinel` runs Sentinel alone.
 - `app/page.tsx` — MapLibre map with fire events coloured by threat, ignored flares in grey, the agent's step-by-step log and the briefing.
 
@@ -62,5 +70,6 @@ Tests: `npm test`
 - Fire data: NASA FIRMS (LANCE)
 - Basemap: CARTO Dark Matter, © OpenStreetMap contributors
 - Weather: Open-Meteo
+- Road routing: OSRM (Project OSRM public server), OpenStreetMap road data
 - Briefings: Google Gemini API
 - Built with Next.js and MapLibre GL JS
