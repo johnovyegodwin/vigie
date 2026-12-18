@@ -32,7 +32,7 @@ test("no provider: dry run, nothing sent", async () => {
 test("eBulkSMS configured: first town by SMS with a replay label, others queued", async () => {
   const v = validateDispatch({ ...ok, replay: "2025-02-11", alerts: [...ok.alerts, { town: "Abuja (city centre)", lang: "pcm", text: "VIGIE: Abuja (city centre) comot. Call 112." }] }) as Exclude<ReturnType<typeof validateDispatch>, string>;
   let sent = "";
-  const env = { EBULKSMS_USERNAME: "u", EBULKSMS_API_KEY: "k", DEMO_SMS_TO: "08031234567" };
+  const env = { EBULKSMS_USERNAME: "u", EBULKSMS_API_KEY: "k", ALERT_SMS_TO: "08031234567" };
   assert.equal(smsConfig(env).provider, "ebulksms");
   const r = await dispatch(v, { allowSms: () => true, env, send: async (text) => { sent = text; return { reference: "vgref", provider: "ebulksms", state: "success", providerStatus: "SUCCESS", totalSent: 1, cost: 2, recipients: ["2348031234567"] }; } });
   assert.match(sent, /^\[REPLAY 11 Feb 2025\] VIGIE/);
@@ -43,7 +43,7 @@ test("eBulkSMS configured: first town by SMS with a replay label, others queued"
 
 test("eBulkSMS rejection shows as failed, never as sent", async () => {
   const v = validateDispatch(ok) as Exclude<ReturnType<typeof validateDispatch>, string>;
-  const env = { EBULKSMS_USERNAME: "u", EBULKSMS_API_KEY: "k", DEMO_SMS_TO: "08031234567" };
+  const env = { EBULKSMS_USERNAME: "u", EBULKSMS_API_KEY: "k", ALERT_SMS_TO: "08031234567" };
   const r = await dispatch(v, { allowSms: () => true, env, send: async () => ({ reference: "vgref", provider: "ebulksms", state: "failed", providerStatus: "INSUFFICIENT_CREDIT", error: "eBulkSMS balance is too low", recipients: [] }) });
   assert.equal(r.entries[0].status, "failed");
   assert.match(r.entries[0].detail, /balance is too low/);

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { normaliseNg, recipients, sendSms, getBalance, newReference, describeStatus } from "./sms.ts";
 
-const ENV = { EBULKSMS_USERNAME: "user@example.com", EBULKSMS_API_KEY: "secret-key-123", EBULKSMS_SENDER: "VIGIE", DEMO_SMS_TO: "0803 123-4567" };
+const ENV = { EBULKSMS_USERNAME: "user@example.com", EBULKSMS_API_KEY: "secret-key-123", EBULKSMS_SENDER: "VIGIE", ALERT_SMS_TO: "0803 123-4567" };
 const reply = (obj: unknown, status = 200) => (async () => new Response(JSON.stringify(obj), { status })) as typeof fetch;
 
 test("Nigerian number formats are normalised", () => {
@@ -60,11 +60,11 @@ test("a timeout is 'uncertain' and is not retried", async () => {
   assert.equal(calls, 1);
 });
 
-test("bad sender, empty message, bad demo number and missing credentials are refused before calling", async () => {
+test("bad sender, empty message, bad alert number and missing credentials are refused before calling", async () => {
   const never = (async () => { throw new Error("should not call"); }) as typeof fetch;
   assert.match((await sendSms("VIGIE x", { ...ENV, EBULKSMS_SENDER: "VIGIE-ALERTS-NG" }, never)).error ?? "", /1–11/);
   assert.match((await sendSms("   ", ENV, never)).error ?? "", /empty/);
-  assert.match((await sendSms("VIGIE x", { ...ENV, DEMO_SMS_TO: "12345" }, never)).error ?? "", /DEMO_SMS_TO/);
+  assert.match((await sendSms("VIGIE x", { ...ENV, ALERT_SMS_TO: "12345" }, never)).error ?? "", /ALERT_SMS_TO/);
   assert.equal((await sendSms("VIGIE x", {}, never)).state, "dry-run");
 });
 

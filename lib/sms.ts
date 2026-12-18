@@ -1,6 +1,6 @@
 // SMS delivery through eBulkSMS (server-side only).
 // Credentials come from environment variables and never appear in responses, logs or browser code.
-// For the demo, approved alerts go ONLY to one registered phone (DEMO_SMS_TO), never to the public:
+// Approved alerts go ONLY to one registered alert phone (ALERT_SMS_TO), never to the public:
 // a real town-wide broadcast would go through the telecom regulator's cell-broadcast channel.
 
 const SEND_URL = "https://api.ebulksms.com/sendsms.json";
@@ -24,7 +24,7 @@ type Env = Record<string, string | undefined>;
 
 export function smsConfig(env: Env = process.env) {
   const ok = Boolean(env.EBULKSMS_USERNAME && env.EBULKSMS_API_KEY);
-  return { provider: (ok ? "ebulksms" : "none") as SmsProvider, to: env.DEMO_SMS_TO, sender: env.EBULKSMS_SENDER || "VIGIE" };
+  return { provider: (ok ? "ebulksms" : "none") as SmsProvider, to: env.ALERT_SMS_TO || env.DEMO_SMS_TO, sender: env.EBULKSMS_SENDER || "VIGIE" };
 }
 
 // ---------- phone numbers ----------
@@ -88,7 +88,7 @@ export async function sendSms(text: string, env: Env = process.env, doFetch: typ
   if (cfg.provider === "none") return { ...base, state: "dry-run", error: "no SMS provider configured", recipients: [] };
 
   const { valid } = recipients(cfg.to ? [cfg.to] : []);
-  if (!valid.length) return { ...base, state: "failed", error: "DEMO_SMS_TO is missing or not a valid Nigerian mobile number", recipients: [] };
+  if (!valid.length) return { ...base, state: "failed", error: "ALERT_SMS_TO is missing or not a valid Nigerian mobile number", recipients: [] };
   const sender = cfg.sender.trim();
   if (!sender || sender.length > 11) return { ...base, state: "failed", error: "EBULKSMS_SENDER must be 1–11 characters", recipients: valid };
   if (!text.trim()) return { ...base, state: "failed", error: "message is empty", recipients: valid };
