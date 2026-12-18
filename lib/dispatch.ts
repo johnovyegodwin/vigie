@@ -1,5 +1,5 @@
 // Human approval → dispatch. The Commander's plan only goes out after a named person approves it.
-// Every approval is logged. For the demo, the most urgent town's alert is sent by SMS to ONE
+// Every approval is logged. The most urgent town's alert is sent by SMS to ONE
 // registered phone; the other towns are logged as the broadcasts that would follow.
 import { PLACES } from "./places.ts";
 import { EMERGENCY_NUMBER, LANGS, smsInfo, type Lang } from "./herald.ts";
@@ -34,7 +34,7 @@ export function validateDispatch(body: unknown): DispatchRequest | string {
   return { approver, alerts: b.alerts, replay };
 }
 
-/** Simple limiter: at most `max` real SMS per window, so a public demo cannot spam the phone. */
+/** Simple limiter: at most `max` real SMS per window, so the public site cannot spam the phone. */
 export function makeLimiter(max = 3, windowMs = 10 * 60_000, now = () => Date.now()) {
   const hits: number[] = [];
   return () => {
@@ -53,18 +53,18 @@ export async function dispatch(req: DispatchRequest, opts: { allowSms: () => boo
   const cfg = smsConfig(env);
   const entries: DispatchLogEntry[] = [];
   const [first, ...rest] = req.alerts;
-  // A short demo label makes sure the message can never be mistaken for a real alert.
-  const prefix = req.replay ? `[DEMO replay ${req.replay}, not real] ` : "[DEMO, not a real emergency] ";
+  // A short label makes sure a replayed or test message can never be mistaken for a current alert.
+  const prefix = req.replay ? `[REPLAY ${replayLabel(req.replay)}] ` : "[VIGIE TEST] ";
 
   if (cfg.provider === "none") {
     entries.push({ at, town: first.town, lang: first.lang, channel: "SMS", status: "dry run", detail: "No SMS provider configured: message recorded, not sent." });
   } else if (!opts.allowSms()) {
-    entries.push({ at, town: first.town, lang: first.lang, channel: "SMS", status: "failed", detail: "Demo SMS limit reached (3 per 10 minutes). Try again later." });
+    entries.push({ at, town: first.town, lang: first.lang, channel: "SMS", status: "failed", detail: "SMS limit reached (3 per 10 minutes). Try again later." });
   } else {
     const t: SmsTransaction = await send(prefix + first.text, env);
     const status = t.state === "success" ? "sent" : t.state === "uncertain" ? "uncertain" : t.state === "dry-run" ? "dry run" : "failed";
     entries.push({
-      at, town: first.town, lang: first.lang, channel: "SMS via eBulkSMS to the demo phone", status,
+      at, town: first.town, lang: first.lang, channel: "SMS via eBulkSMS to the alert phone", status,
       detail: t.state === "success"
         ? `accepted by eBulkSMS (${t.totalSent ?? 1} sent${t.cost !== undefined ? `, cost ${t.cost}` : ""}, ref ${t.reference})`
         : `${t.error ?? "not sent"} (ref ${t.reference})`,
@@ -72,7 +72,15 @@ export async function dispatch(req: DispatchRequest, opts: { allowSms: () => boo
     });
   }
   for (const a of rest) {
-    entries.push({ at, town: a.town, lang: a.lang, channel: "cell broadcast", status: "queued", detail: "Would go out through the telecom regulator's cell-broadcast channel (not connected in this demo)." });
+    entries.push({ at, town: a.town, lang: a.lang, channel: "cell broadcast", status: "queued", detail: "Would go out through the telecom regulator's cell-broadcast channel (not connected yet)." });
   }
   return { approvedBy: req.approver, approvedAt: at, entries };
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2025-02-11" -> "11 Feb 2025" (plain ASCII, so the SMS stays GSM-7). */
+export function replayLabel(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return date;
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
