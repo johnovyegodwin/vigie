@@ -345,7 +345,7 @@ export default function Home() {
                 </button>
                 <small>
                   {smsStatus?.provider && smsStatus.provider !== "none"
-                    ? `The most urgent alert goes by SMS to the registered demo phone ${smsStatus.demoPhone ?? ""}, labelled as a demo; other towns are logged as cell broadcasts.`
+                    ? `The most urgent alert goes by SMS to the registered alert phone ${smsStatus.demoPhone ?? ""}; other towns are logged as cell broadcasts.`
                     : "Dry run: no SMS provider connected yet, so approval is recorded but nothing is sent."}
                 </small>
               </div>
