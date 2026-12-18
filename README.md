@@ -7,7 +7,7 @@ VIGIE watches satellite data for wildfires and, when one starts, a team of AI ag
 ## Replay mode
 Add `?replay=YYYY-MM-DD` (or pick a date in the panel) to re-run the same agents on a real past day: NASA's archived detections for the 5 days ending that date (near-real-time feeds, or the standard-processing archive for older dates) and the hourly weather recorded that day (Open-Meteo historical archive, ERA5). The agents see only what was known at the time of that day's last satellite pass. Nothing is simulated.
 
-**Demo days** (found by scanning two dry seasons of recorded weather around Abuja for the highest fire danger, then replaying the worst days):
+**Replay days** (found by scanning two dry seasons of recorded weather around Abuja for the highest fire danger, then replaying the worst days):
 - [11 Feb 2025](https://vigie-sepia.vercel.app/?replay=2025-02-11): Harmattan wind from the NE, high fire danger; two fires projected to reach Bwari in ~4.5–5 h.
 - [16 Feb 2026](https://vigie-sepia.vercel.app/?replay=2026-02-16): a fire projected to reach Bwari in ~3 h.
 
@@ -56,7 +56,7 @@ If the weather service is down, the run continues without forecasts and logs why
 1. **One plan**: one action per threatened town (evacuate / prepare / human decision), most urgent first, with concrete steps and the leave-by time.
 2. **Conflicts it resolves or flags**: several towns sent to the same destination (reception capacity), a town threatened by more than one fire (plan for the earliest), a town with no safe road route (shelter-in-place or convoy is a human call), missing alert languages, and an escape route that runs through another threatened town.
 3. **Human approval**: nothing leaves VIGIE until a named duty officer clicks *Approve*. The approval is logged.
-4. **Dispatch (demo)**: the most urgent town's alert goes by SMS through **eBulkSMS** to **one registered demo phone only**, prefixed "[DEMO … not real]". Other towns are logged as the cell broadcasts that would follow. The endpoint only accepts VIGIE-format alerts for known towns and is rate-limited (3 SMS per 10 minutes), so it cannot be used as an SMS relay. With no provider configured, approval is recorded as a dry run.
+4. **Dispatch**: the most urgent town's alert goes by SMS through **eBulkSMS** to **one registered alert phone only**, prefixed "[REPLAY <date>]" in replay mode or "[VIGIE TEST]" in live mode, so it can never be mistaken for a current public alert. Other towns are logged as the cell broadcasts that would follow. The endpoint only accepts VIGIE-format alerts for known towns and is rate-limited (3 SMS per 10 minutes), so it cannot be used as an SMS relay. With no provider configured, approval is recorded as a dry run.
 5. **eBulkSMS client** (`lib/sms.ts`, server-side only): credentials only from environment variables, never in responses, logs or browser code; Nigerian numbers normalised (`0803…`, `+234…`, `234…`, `803…` → `234803…`) and deduplicated; unique `msgid` (≤ 30 chars) per recipient; `flash: "0"`, `dndsender: 1`; sender ≤ 11 characters; an SMS counts as sent **only** when eBulkSMS answers `status: "SUCCESS"` (every documented error status is mapped to a clear message); a timeout is reported as *uncertain* and never retried automatically, because the first request may already have delivered. Each dispatch keeps a sanitised record: reference, provider status, total sent and cost. The balance check (`GET /api/sms-balance`) runs server-side only and needs the `x-admin-token` header.
 
 ## Architecture
@@ -72,7 +72,7 @@ If the weather service is down, the run continues without forecasts and logs why
 Deployed on Vercel. Environment variables:
 - `FIRMS_MAP_KEY` (required)
 - `GEMINI_API_KEY` (optional: Gemini briefing and translated alerts), `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` (optional)
-- SMS for the demo (optional): `EBULKSMS_USERNAME`, `EBULKSMS_API_KEY`, `EBULKSMS_SENDER` (≤ 11 characters, default `VIGIE`) and `DEMO_SMS_TO` (the Nigerian number that receives the demo SMS)
+- SMS (optional): `EBULKSMS_USERNAME`, `EBULKSMS_API_KEY`, `EBULKSMS_SENDER` (≤ 11 characters, default `VIGIE`) and `ALERT_SMS_TO` (the registered Nigerian number that receives approved alerts)
 - `ADMIN_TOKEN` (optional): enables the protected `GET /api/sms-balance` endpoint
 
 Locally: `npm install`, copy `.env.example` to `.env.local` and add your key, then `npm run dev`.
